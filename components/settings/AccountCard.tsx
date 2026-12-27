@@ -5,7 +5,7 @@ import { LogOutIcon, PencilIcon, CheckIcon, XIcon } from "@/components/settings/
 import { SettingsCard } from "./SettingsCard";
 import { SettingButton } from "./SettingButton";
 import { useToast } from "./Toast";
-import { signOut } from "@/app/actions";
+import { useClerk } from "@clerk/nextjs";
 import type { SettingsUser } from "@/lib/settings/types";
 
 interface AccountCardProps {
@@ -34,6 +34,7 @@ function memberSince(user: SettingsUser): string {
 /** Account section: identity, plan, edit profile, sign out. */
 export function AccountCard({ user, plan, onProfileUpdated }: AccountCardProps) {
   const { show } = useToast();
+  const { signOut } = useClerk();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(user.fullName ?? "");
   const [saving, setSaving] = useState(false);
@@ -88,7 +89,7 @@ export function AccountCard({ user, plan, onProfileUpdated }: AccountCardProps) 
             <PencilIcon size={13} className="h-3.5 w-3.5" />
             {editing ? "Cancel" : "Edit Profile"}
           </SettingButton>
-          <SettingButton variant="secondary" onClick={() => void signOut()}>
+          <SettingButton variant="secondary" onClick={() => void signOut({ redirectUrl: "/" })}>
             <LogOutIcon size={13} className="h-3.5 w-3.5" />
             Sign Out
           </SettingButton>
