@@ -1,5 +1,6 @@
 import { withHandler } from "@/lib/api/handler";
-import { getCurrentUser } from "@/lib/auth";
+import { getAuthUserId, getCurrentUser } from "@/lib/auth";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { findUserByAuthId, getUserIntegrations } from "@/lib/db/queries";
 import { db, oauthTokens as oauthTokensTable } from "@/lib/db";
 import { inArray } from "drizzle-orm";
@@ -9,8 +10,9 @@ import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withHandler(async (_req: Request) => {
+export const GET = withHandler(async (req: Request) => {
   logger.debug("GET /api/integrations - handler");
+  await enforceRateLimit(req, "general", await getAuthUserId());
 
   // Start with the static platform config as base
   let platforms = [...integrationPlatforms];
