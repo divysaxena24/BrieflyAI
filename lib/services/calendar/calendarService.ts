@@ -46,6 +46,7 @@ export class CalendarService {
         organizer: i.organizer ? { email: i.organizer.email ?? null, displayName: i.organizer.displayName ?? null } : null,
         attendees: (i.attendees ?? []).map((a: any) => ({ email: a.email ?? undefined, displayName: a.displayName ?? undefined })),
         status: i.status ?? null,
+        htmlLink: i.htmlLink ?? null,
       }));
 
       glogger.info("CalendarService: events returned", { count: events.length });
@@ -156,6 +157,7 @@ export class CalendarService {
         organizer: i.organizer ? { email: i.organizer.email ?? null, displayName: i.organizer.displayName ?? null } : null,
         attendees: (i.attendees ?? []).map((a: any) => ({ email: a.email ?? undefined, displayName: a.displayName ?? undefined })),
         status: i.status ?? null,
+        htmlLink: i.htmlLink ?? null,
       }));
       glogger.info("CalendarService: search completed", { count: events.length });
       logActivity({
