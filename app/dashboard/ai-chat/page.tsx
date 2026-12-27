@@ -105,6 +105,11 @@ export default function AiChatPage() {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState<IntegrationName | null>(null);
+  const [ragDocCount, setRagDocCount] = useState<number | null>(null);
+  const [ragPlatformCounts, setRagPlatformCounts] = useState<Record<string, { count: number; lastSyncedAt: string | null }>>({});
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [showLatest, setShowLatest] = useState(false);
   const [loadingStage, setLoadingStage] = useState(0);
 
@@ -154,6 +159,78 @@ export default function AiChatPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Fetch current RAG index counts on mount.
+  const refreshRagStats = useCallback(async () => {
+    try {
+      const res = await fetch("/api/rag/sync");
+      const payload = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        data?: {
+          totalDocuments: number;
+          platforms: Record<string, { count: number; lastSyncedAt: string | null }>;
+        };
+      } | null;
+      if (res.ok && payload?.success && payload.data) {
+        setRagDocCount(payload.data.totalDocuments);
+        setRagPlatformCounts(payload.data.platforms);
+      }
+    } catch {
+      // Ignore stats fetch failure
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshRagStats();
+  }, [refreshRagStats]);
+
+  const syncRagData = useCallback(
+    async (target?: IntegrationName | null) => {
+      if (isSyncing) return;
+      const platform = target === undefined ? selectedPlatform ?? "all" : target ?? "all";
+      setIsSyncing(true);
+      setSyncMessage(null);
+      try {
+        const res = await fetch("/api/rag/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ platform }),
+        });
+        const payload = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          data?: {
+            results: Array<{ platform: string; status: string; count: number }>;
+            stats: {
+              totalDocuments: number;
+              platforms: Record<string, { count: number; lastSyncedAt: string | null }>;
+            };
+          };
+        } | null;
+        if (res.ok && payload?.success && payload.data) {
+          setRagDocCount(payload.data.stats.totalDocuments);
+          setRagPlatformCounts(payload.data.stats.platforms);
+          const syncedCount = payload.data.results
+            .filter((r) => r.status === "synced")
+            .reduce((sum, r) => sum + r.count, 0);
+          setSyncMessage(
+            platform === "all"
+              ? `Synced ${syncedCount} items across connected apps`
+              : `Synced ${syncedCount} ${INTEGRATIONS[platform].label} items`,
+          );
+          setTimeout(() => setSyncMessage(null), 3500);
+        } else {
+          setSyncMessage("Sync failed — check connected platforms");
+          setTimeout(() => setSyncMessage(null), 3500);
+        }
+      } catch {
+        setSyncMessage("Network error while syncing");
+        setTimeout(() => setSyncMessage(null), 3500);
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [isSyncing, selectedPlatform],
+  );
+
   // Pre-fill the input from ?q=… (e.g. the Features page "Try Now" links).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -170,11 +247,22 @@ export default function AiChatPage() {
     setIsLoading(true);
     setActiveTool(null);
 
+    const activePlatform = selectedPlatform ?? "all";
+    const history = messages
+      .slice(-6)
+      .filter((m) => m.content)
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 300)}`);
+
     try {
       const res = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: query }),
+        body: JSON.stringify({
+          message: query,
+          platform: activePlatform,
+          mode: "rag",
+          history,
+        }),
       });
       const payload = (await res.json()) as {
         success?: boolean;
@@ -195,6 +283,7 @@ export default function AiChatPage() {
 
       const data = payload.data;
       setActiveTool(data.tool);
+      void refreshRagStats();
       const responseText =
         data.response ?? "I retrieved the data but couldn't summarize it right now.";
       setMessages((prev) => [
@@ -263,14 +352,37 @@ export default function AiChatPage() {
             </div>
           </div>
 
-          <div className="hidden shrink-0 items-center gap-2 sm:flex">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {syncMessage && (
+              <span className="inline-flex items-center rounded-full bg-brand-50 px-3 py-1.5 text-[11px] font-semibold text-brand-700 dark:bg-brand-950/50 dark:text-brand-300">
+                {syncMessage}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void syncRagData()}
+              disabled={isSyncing}
+              title={
+                selectedPlatform
+                  ? `Sync ${INTEGRATIONS[selectedPlatform].label} data into RAG index`
+                  : "Sync all connected platforms into RAG index"
+              }
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-bold text-zinc-700 shadow-sm transition-colors hover:border-brand-300 hover:text-brand-700 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-brand-700 dark:hover:text-brand-300"
+            >
+              <RefreshCwIcon size={12} className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`} />
+              {isSyncing
+                ? "Syncing…"
+                : ragDocCount !== null
+                  ? `Sync (${ragDocCount} docs)`
+                  : "Sync Data"}
+            </button>
+            <span className="hidden items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-sm sm:inline-flex dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
               <span className="h-1.5 w-1.5 rounded-full bg-brand-500" />
-              {connectedCount} Integrations Connected
+              {connectedCount} Connected
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+            <span className="hidden items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-sm md:inline-flex dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
               <AiSparklesIcon size={12} className="h-3 w-3 text-violet-500" />
-              Groq Powered
+              RAG · Groq
             </span>
           </div>
         </header>
@@ -360,6 +472,9 @@ export default function AiChatPage() {
           onChange={setInput}
           onSubmit={() => void send()}
           disabled={isLoading}
+          selectedPlatform={selectedPlatform}
+          onSelectPlatform={setSelectedPlatform}
+          ragPlatformCounts={ragPlatformCounts}
           ref={inputRef}
         />
       </div>
@@ -714,10 +829,22 @@ interface ChatInputProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   disabled: boolean;
+  selectedPlatform: IntegrationName | null;
+  onSelectPlatform: (platform: IntegrationName | null) => void;
+  ragPlatformCounts: Record<string, { count: number; lastSyncedAt: string | null }>;
   ref?: React.Ref<HTMLTextAreaElement>;
 }
 
-function ChatInputInner({ value, onChange, onSubmit, disabled, ref }: ChatInputProps) {
+function ChatInputInner({
+  value,
+  onChange,
+  onSubmit,
+  disabled,
+  selectedPlatform,
+  onSelectPlatform,
+  ragPlatformCounts,
+  ref,
+}: ChatInputProps) {
   const [comingSoon, setComingSoon] = useState<string | null>(null);
   const comingSoonTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(comingSoonTimerRef.current), []);
@@ -744,7 +871,11 @@ function ChatInputInner({ value, onChange, onSubmit, disabled, ref }: ChatInputP
         className="mx-auto max-w-3xl"
       >
         <div className="flex items-end gap-1.5 rounded-[26px] border border-zinc-200 bg-white/90 p-2 shadow-premium-lg backdrop-blur transition-all focus-within:border-brand-400 focus-within:ring-4 focus-within:ring-brand-500/10 dark:border-zinc-700 dark:bg-zinc-900/90 dark:focus-within:border-brand-600">
-          <ToolSelector />
+          <ToolSelector
+            selected={selectedPlatform}
+            onSelect={onSelectPlatform}
+            ragPlatformCounts={ragPlatformCounts}
+          />
 
           <textarea
             ref={ref}
@@ -834,10 +965,17 @@ ChatInput.displayName = "ChatInput";
 //  Tool selector
 // ──────────────────────────────────────────────
 
-function ToolSelector() {
+function ToolSelector({
+  selected,
+  onSelect,
+  ragPlatformCounts,
+}: {
+  selected: IntegrationName | null;
+  onSelect: (platform: IntegrationName | null) => void;
+  ragPlatformCounts: Record<string, { count: number; lastSyncedAt: string | null }>;
+}) {
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<IntegrationName | null>(null);
-  const label = selected ? INTEGRATIONS[selected].label : "All Tools";
+  const label = selected ? INTEGRATIONS[selected].label : "All Platforms";
 
   return (
     <div className="relative shrink-0">
@@ -872,7 +1010,7 @@ function ToolSelector() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelected(null);
+                  onSelect(null);
                   setOpen(false);
                 }}
                 className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors ${
@@ -882,19 +1020,20 @@ function ToolSelector() {
                 }`}
               >
                 <AiSparklesIcon size={14} className="h-3.5 w-3.5 text-brand-500" />
-                All Tools
+                <span className="flex-1">All Platforms</span>
               </button>
             </li>
             <li className="mx-2 my-1 h-px bg-zinc-100 dark:bg-zinc-800" aria-hidden="true" />
             {INTEGRATION_ORDER.map((name) => {
               const meta = INTEGRATIONS[name];
               const Icon = meta.icon;
+              const docCount = ragPlatformCounts[name]?.count ?? 0;
               return (
                 <li key={name} role="option" aria-selected={selected === name}>
                   <button
                     type="button"
                     onClick={() => {
-                      setSelected(name);
+                      onSelect(name);
                       setOpen(false);
                     }}
                     className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors ${
@@ -906,7 +1045,12 @@ function ToolSelector() {
                     <span className={`flex h-6 w-6 items-center justify-center rounded-lg ${meta.iconBg}`}>
                       <Icon size={13} className={`h-3.5 w-3.5 ${meta.iconColor}`} />
                     </span>
-                    {meta.label}
+                    <span className="flex-1">{meta.label}</span>
+                    {docCount > 0 && (
+                      <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                        {docCount}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
