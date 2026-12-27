@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { AppError, apiFailure, apiSuccess } from "@/lib/errors";
 import { logger } from "@/lib/logger";
+import { RateLimitError } from "@/lib/rate-limit";
 
 export type RouteHandler = (req: Request, ...args: unknown[]) => Promise<NextResponse> | Promise<any> | any;
 
@@ -30,6 +31,19 @@ export function withHandler(handler: RouteHandler) {
       // Otherwise assume it's plain data to wrap as success
       return NextResponse.json(apiSuccess(result ?? null, "OK"), { status: 200 });
     } catch (err) {
+      // Rate limit exceeded -> 429 with Retry-After and X-RateLimit-* headers
+      if (err instanceof RateLimitError) {
+        logger.warn("Rate limit exceeded", {
+          operation: err.operation,
+          limit: err.limit,
+          retryAfterSeconds: err.retryAfterSeconds,
+        });
+        return NextResponse.json(
+          apiFailure(err.message, [{ message: err.message, code: err.code, details: err.details }]),
+          { status: 429, headers: err.toHeaders() },
+        );
+      }
+
       // Known AppError -> standardized response
       if (err instanceof AppError) {
         logger.warn("Handled AppError", { message: err.message, code: err.code, status: err.status, details: err.details });
