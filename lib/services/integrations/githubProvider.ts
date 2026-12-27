@@ -7,6 +7,14 @@ import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, updateIntegrationStatus } from "@/lib/db/queries";
 import type { Provider, ConnectParams, ConnectResult, DisconnectParams, DisconnectResult, StatusResult, RefreshResult } from "./types";
 import tokenManager from "./githubTokenManager";
+import { resolveOAuthRedirectUri } from "./redirectUri";
+
+/**
+ * Resolves the canonical GitHub OAuth redirect URI.
+ */
+export function getGitHubRedirectUri(): string {
+  return resolveOAuthRedirectUri(process.env.GITHUB_REDIRECT_URI, "/api/integrations/github-callback");
+}
 
 /**
  * GitHubProvider implements Provider interface for GitHub OAuth.
@@ -19,9 +27,9 @@ export class GitHubProvider implements Provider {
   capabilities = { supportsDisconnect: true, supportsRefresh: false, requiresOAuth: true };
 
   async validateConfiguration(): Promise<boolean> {
-    const clientId = process.env.GITHUB_CLIENT_ID;
-    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    const redirectUri = process.env.GITHUB_REDIRECT_URI;
+    const clientId = process.env.GITHUB_CLIENT_ID?.trim();
+    const clientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
+    const redirectUri = getGitHubRedirectUri();
     if (!clientId || !clientSecret || !redirectUri) {
       logger.warn("GitHubProvider.validateConfiguration: missing env vars");
       return false;
@@ -34,8 +42,8 @@ export class GitHubProvider implements Provider {
       throw new AppError("GitHub OAuth configuration is missing", 500, "missing_config");
     }
 
-    const clientId = process.env.GITHUB_CLIENT_ID!;
-    const redirectUri = process.env.GITHUB_REDIRECT_URI!;
+    const clientId = process.env.GITHUB_CLIENT_ID!.trim();
+    const redirectUri = getGitHubRedirectUri();
 
     // GitHub classic OAuth App scopes:
     // - "repo"      : full access to repos (incl. private) — needed to read PRs/issues/commits
