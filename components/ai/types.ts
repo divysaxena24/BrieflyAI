@@ -18,6 +18,7 @@ export type ContentBlock =
   | { kind: "heading"; level: number; text: string }
   | { kind: "paragraph"; segments: InlineSegment[] }
   | { kind: "list"; ordered: boolean; items: InlineSegment[][] }
+  | { kind: "table"; headers: InlineSegment[][]; rows: InlineSegment[][][] }
   | { kind: "quote"; segments: InlineSegment[] };
 
 /** How a heading-based section should be rendered. */
