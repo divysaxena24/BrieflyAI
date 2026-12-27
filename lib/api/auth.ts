@@ -1,15 +1,11 @@
 /**
- * Engine API authentication (Phase 5J STEP 4).
+ * Engine API authentication.
  *
- * The repository has no auth middleware; the established convention is an
- * inline supabase session check inside each route (see `app/api/activity`).
- * This module centralizes that check into a single helper the engine routes
- * reuse — no new infrastructure, no duplicated auth code.
+ * Centralizes Clerk session verification and resolves (or provisions) the
+ * corresponding application user id used as the persistence scope.
  */
 
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
-import { findUserByAuthId } from "@/lib/db/queries";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { AuthenticationError, AuthorizationError } from "@/lib/errors";
 
 /**
@@ -20,15 +16,12 @@ import { AuthenticationError, AuthorizationError } from "@/lib/errors";
  * profile. The returned id doubles as the persistence scope.
  */
 export async function requireAppUserId(): Promise<string> {
-  const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
-  const { data: userData } = await supabase.auth.getUser();
-  const authUserId = userData?.user?.id;
-  if (authUserId === undefined || authUserId === null) {
+  const authUserId = await getAuthUserId();
+  if (!authUserId) {
     throw new AuthenticationError();
   }
-  const appUser = await findUserByAuthId(authUserId);
-  if (appUser === null || appUser === undefined) {
+  const appUser = await ensureAppUser();
+  if (!appUser) {
     throw new AuthorizationError("Authenticated user has no app profile");
   }
   return appUser.id;
