@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { logger } from "@/lib/logger";
 import { db, integrations, oauthTokens } from "@/lib/db";
 import { eq } from "drizzle-orm";
-import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, findUserByAuthId, logActivity } from "@/lib/db/queries";
+import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, logActivity } from "@/lib/db/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -115,15 +115,13 @@ export async function GET(request: Request) {
   const platform = parsed.platform ?? "github";
 
   // Resolve the application user from the authenticated session
-  const supabase = createClient(cookieStore);
-  const { data: userData } = await supabase.auth.getUser();
-  const authUserId = userData?.user?.id;
+  const authUserId = await getAuthUserId();
   if (!authUserId) {
     logger.warn("GitHub callback: not authenticated");
     return NextResponse.json({ message: "Not authenticated" }, { status: 401 });
   }
 
-  const appUser = await findUserByAuthId(authUserId);
+  const appUser = await ensureAppUser();
   if (!appUser) {
     logger.error("GitHub callback: application user not found", { authUserId });
     return NextResponse.json({ message: "Application user not found" }, { status: 404 });
