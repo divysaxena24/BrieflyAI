@@ -2,14 +2,16 @@ import { NextResponse } from "next/server";
 import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { getActivityLogs } from "@/lib/db/queries";
 import { logger } from "@/lib/logger";
+import { enforceRateLimit, RateLimitError } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   logger.debug("GET /api/activity - handler");
 
   try {
     const authUserId = await getAuthUserId();
+    await enforceRateLimit(request, "general", authUserId);
     if (!authUserId) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
@@ -33,6 +35,12 @@ export async function GET() {
 
     return NextResponse.json({ data });
   } catch (err) {
+    if (err instanceof RateLimitError) {
+      return NextResponse.json(
+        { message: err.message, code: err.code },
+        { status: 429, headers: err.toHeaders() },
+      );
+    }
     logger.error("GET /api/activity failed", { error: String(err) });
     return NextResponse.json({ message: "Internal error" }, { status: 500 });
   }
