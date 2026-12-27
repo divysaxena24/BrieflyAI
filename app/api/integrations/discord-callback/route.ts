@@ -6,6 +6,8 @@ import { logger } from "@/lib/logger";
 import { db, integrations, oauthTokens } from "@/lib/db";
 import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, logActivity } from "@/lib/db/queries";
+import { getDiscordRedirectUri } from "@/lib/services/integrations/discordProvider";
+import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +62,6 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
-  const next = url.searchParams.get("next") ?? "/dashboard/integrations/discord";
 
   // Retrieve and validate state cookie
   const cookieStore = await cookies();
@@ -119,10 +120,10 @@ export async function GET(request: Request) {
     },
     body: new URLSearchParams({
       code,
-      client_id: process.env.DISCORD_CLIENT_ID ?? "",
-      client_secret: process.env.DISCORD_CLIENT_SECRET ?? "",
-      // RAW value — must exactly match the redirect_uri used during authorization.
-      redirect_uri: process.env.DISCORD_REDIRECT_URI ?? "",
+      client_id: process.env.DISCORD_CLIENT_ID?.trim() ?? "",
+      client_secret: process.env.DISCORD_CLIENT_SECRET?.trim() ?? "",
+      // Must exactly match the redirect_uri used during authorization.
+      redirect_uri: getDiscordRedirectUri(),
       grant_type: "authorization_code",
     }),
   });
@@ -212,6 +213,7 @@ export async function GET(request: Request) {
 
   logger.info("Discord OAuth connected", { userId, platform, integrationId: integration.id });
 
-  const redirectUrl = new URL(next, request.url);
+  const redirectTarget = getSafeNextPath(parsed.next ?? url.searchParams.get("next"), "/dashboard/integrations/discord");
+  const redirectUrl = new URL(redirectTarget, request.url);
   return NextResponse.redirect(redirectUrl);
 }
