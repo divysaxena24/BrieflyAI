@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, logActivity } from "@/lib/db/queries";
 import { getGitHubRedirectUri } from "@/lib/services/integrations/githubProvider";
 import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
+import { syncPlatformDocuments } from "@/lib/ai/rag";
 
 export const dynamic = "force-dynamic";
 
@@ -222,6 +223,9 @@ export async function GET(request: Request) {
   }
 
   logger.info("GitHub OAuth connected", { userId, platform, integrationId: integration.id });
+
+  // Trigger best-effort initial RAG sync for GitHub without blocking redirect.
+  void syncPlatformDocuments(userId, "github").catch(() => {});
 
   const redirectTarget = getSafeNextPath(parsed.next ?? url.searchParams.get("next"), "/dashboard/integrations/github");
   const redirectUrl = new URL(redirectTarget, request.url);
