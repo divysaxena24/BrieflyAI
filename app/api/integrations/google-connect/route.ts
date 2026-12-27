@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { logger } from "@/lib/logger";
+import { getGoogleRedirectUri } from "@/lib/services/integrations/googleProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -11,11 +12,9 @@ export async function GET(request: Request) {
   registry.bootstrapProviders();
 
   const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
 
   // Ensure user is signed in
-  const { data: userData } = await supabase.auth.getUser();
-  const userId = userData?.user?.id;
+  const userId = await getAuthUserId();
   if (!userId) {
     return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
   }
@@ -34,6 +33,12 @@ export async function GET(request: Request) {
     logger.error("Google connect: missing authUrl or state");
     return NextResponse.json({ message: "Could not initiate OAuth" }, { status: 500 });
   }
+
+  logger.info("Google connect initiated", {
+    userId,
+    platform,
+    redirectUri: getGoogleRedirectUri(),
+  });
 
   try {
     const cookieVal = JSON.stringify({ state, platform, next });
