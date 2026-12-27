@@ -47,9 +47,10 @@ describe("RAG engine helpers", () => {
   });
 
   it("formats calendar timestamps into readable labels", () => {
-    const label = formatEventTimeLabel("2026-12-31T05:25:00+05:30");
+    const label = formatEventTimeLabel("2026-12-31T05:25:00+05:30", "Asia/Kolkata");
     expect(label).toContain("Dec");
     expect(label).toContain("31");
+    expect(label).toContain("5:25");
     expect(formatEventTimeLabel(null)).toBe("");
   });
 

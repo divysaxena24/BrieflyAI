@@ -144,7 +144,10 @@ async function fetchGmailDocs(): Promise<RagDocumentInput[]> {
 }
 
 /** Format an ISO/date timestamp compactly for Calendar source titles. */
-export function formatEventTimeLabel(value: string | number | Date | null | undefined): string {
+export function formatEventTimeLabel(
+  value: string | number | Date | null | undefined,
+  timeZone?: string,
+): string {
   const date = toDate(value);
   if (!date) return "";
   try {
@@ -153,6 +156,7 @@ export function formatEventTimeLabel(value: string | number | Date | null | unde
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      ...(timeZone ? { timeZone } : {}),
     }).format(date);
   } catch {
     return date.toISOString().slice(0, 16).replace("T", " ");
