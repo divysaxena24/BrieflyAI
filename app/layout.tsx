@@ -35,7 +35,12 @@ export default async function RootLayout({
   const currentUser = await getCurrentUser();
 
   return (
-    <ClerkProvider>
+    <ClerkProvider
+      signInFallbackRedirectUrl="/dashboard"
+      signUpFallbackRedirectUrl="/dashboard"
+      signInForceRedirectUrl="/dashboard"
+      signUpForceRedirectUrl="/dashboard"
+    >
       <html
         lang="en"
         className="h-full scroll-smooth antialiased"
