@@ -6,9 +6,8 @@
  * clear chat history, delete account). API routes stay thin and delegate here.
  */
 
-import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
-import { createClient } from "@/utils/supabase/server";
+import { auth, clerkClient } from "@clerk/nextjs/server";
 import { db, users } from "@/lib/db";
 import {
   findUserById,
@@ -138,9 +137,14 @@ export async function updateProfile(
 
   // Keep Supabase auth metadata in sync so the name survives re-auth.
   try {
-    const cookieStore = await cookies();
-    const supabase = createClient(cookieStore);
-    await supabase.auth.updateUser({ data: { full_name: fullName } });
+    const { userId: clerkUserId } = await auth();
+    if (clerkUserId) {
+      const parts = fullName.trim().split(/\s+/);
+      const firstName = parts[0] ?? fullName;
+      const lastName = parts.slice(1).join(" ") || undefined;
+      const client = await clerkClient();
+      await client.users.updateUser(clerkUserId, { firstName, lastName });
+    }
   } catch {
     // Non-critical — the users table is the source of truth for the UI.
   }
@@ -182,11 +186,19 @@ export async function exportSettingsData(userId: string): Promise<Record<string,
  *
  * Deleting the `users` row cascades to `user_preferences`, `integrations`
  * (and their `oauth_tokens`) and `activity_logs` via foreign keys, then the
- * in-memory conversation engine is cleared. The Supabase auth account itself
- * is not touched here — that requires the service-role admin API which this
- * app intentionally does not expose to route handlers.
+ * in-memory conversation engine is cleared. The Clerk user is also deleted
+ * best-effort via the backend SDK.
  */
 export async function deleteAccount(userId: string): Promise<void> {
+  const existing = await findUserById(userId);
   await db.delete(users).where(eq(users.id, userId));
   await clearChatHistory();
+  if (existing?.authUserId) {
+    try {
+      const client = await clerkClient();
+      await client.users.deleteUser(existing.authUserId);
+    } catch {
+      // Non-critical — the app data is already removed.
+    }
+  }
 }
