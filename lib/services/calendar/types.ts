@@ -9,10 +9,10 @@ export type EventSummary = {
   organizer?: { email?: string | null; displayName?: string | null } | null;
   attendees?: Array<{ email?: string; displayName?: string }>;
   status?: string | null;
+  htmlLink?: string | null;
 };
 
 export type EventDetail = EventSummary & {
-  htmlLink?: string | null;
   recurrence?: string[] | null;
   // attachments metadata not implemented
 };
