@@ -1,26 +1,15 @@
-import { pgSchema, pgTable, uuid, text, timestamp, index } from "drizzle-orm/pg-core";
-
-/**
- * Reference to Supabase Auth users table (auth schema).
- * Required for FK constraint — drizzle-kit won't manage this table
- * because schemaFilter is set to ["public"].
- */
-export const authUsers = pgSchema("auth").table("users", {
-  id: uuid("id").primaryKey(),
-});
+import { pgTable, uuid, text, timestamp, index } from "drizzle-orm/pg-core";
 
 /**
  * Application-level users table.
- * Mirrors Supabase Auth users with additional profile fields.
+ * Mirrors Clerk users (`auth_user_id` stores Clerk user IDs such as `user_...`)
+ * with additional profile fields.
  */
 export const users = pgTable(
   "users",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    authUserId: uuid("auth_user_id")
-      .notNull()
-      .unique()
-      .references(() => authUsers.id, { onDelete: "cascade" }),
+    authUserId: text("auth_user_id").notNull().unique(),
     email: text("email").notNull().unique(),
     fullName: text("full_name"),
     avatarUrl: text("avatar_url"),
