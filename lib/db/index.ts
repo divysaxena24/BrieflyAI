@@ -15,25 +15,39 @@ export * from "./schema/activity_logs";
 export * from "./schema/user_preferences";
 export * from "./schema/briefings";
 export * from "./schema/notifications";
+export * from "./schema/rag_documents";
 
 // ─────────────────────────────────────────────
 //  Drizzle ORM Client (singleton)
 // ─────────────────────────────────────────────
 
-const globalForDb = globalThis as unknown as { _dbClient?: ReturnType<typeof drizzle> };
+const globalForDb = globalThis as unknown as {
+  _dbClient?: ReturnType<typeof drizzle>;
+  _dbConnectionString?: string;
+};
 const globalForSql = globalThis as unknown as { _sqlClient?: ReturnType<typeof postgres> };
 
 function getClient() {
-  if (!globalForDb._dbClient) {
-    const connectionString = process.env.DATABASE_URL;
+  const connectionString = process.env.DATABASE_URL;
 
-    if (!connectionString) {
-      throw new Error(
-        "DATABASE_URL environment variable is not set. " +
-          "Add it to .env.local to connect to the database."
-      );
+  if (!connectionString) {
+    throw new Error(
+      "DATABASE_URL environment variable is not set. " +
+        "Add it to .env.local to connect to the database."
+    );
+  }
+
+  // Recreate the pool if DATABASE_URL changed (e.g. Next.js dev env hot-reload)
+  if (globalForDb._dbClient && globalForDb._dbConnectionString !== connectionString) {
+    const oldSql = globalForSql._sqlClient;
+    globalForDb._dbClient = undefined;
+    globalForSql._sqlClient = undefined;
+    if (oldSql) {
+      void oldSql.end({ timeout: 2 }).catch(() => {});
     }
+  }
 
+  if (!globalForDb._dbClient) {
     // Postgres.js connection with production defaults
     const sqlClient = postgres(connectionString, {
       max: 10, // Connection pool size
@@ -44,6 +58,7 @@ function getClient() {
     });
 
     globalForSql._sqlClient = sqlClient;
+    globalForDb._dbConnectionString = connectionString;
     globalForDb._dbClient = drizzle(sqlClient, {
       logger: process.env.NODE_ENV === "development",
     });
