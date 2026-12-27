@@ -185,20 +185,45 @@ async function fetchCalendarDocs(): Promise<RagDocumentInput[]> {
   });
 }
 
-async function fetchDriveDocs(): Promise<RagDocumentInput[]> {
-  const res = await DriveService.listFiles({ pageSize: 30 });
-  return res.files.map((f) => ({
+function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return "unknown";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function toDriveRagDoc(f: {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: number | null;
+  modifiedTime?: string | null;
+  createdTime?: string | null;
+  webViewLink?: string | null;
+}): RagDocumentInput {
+  return {
     platform: "drive",
     sourceType: "file",
     externalId: `drive:${f.id}`,
     title: truncate(f.name || "Untitled file", 240),
     content: truncate(
-      `File: ${f.name}\nType: ${f.mimeType}\nSize: ${f.size ?? "unknown"} bytes\nModified: ${f.modifiedTime ?? ""}\nCreated: ${f.createdTime ?? ""}\nNote: Metadata only (drive.metadata.readonly scope).`,
+      `File: ${f.name}\nType: ${f.mimeType}\nSize: ${formatBytes(f.size)} (${f.size ?? "unknown"} bytes)\nModified: ${f.modifiedTime ?? ""}\nCreated: ${f.createdTime ?? ""}\nNote: Metadata only (drive.metadata.readonly scope).`,
     ),
     url: f.webViewLink ?? null,
-    metadata: { mimeType: f.mimeType, size: f.size },
+    metadata: { mimeType: f.mimeType, size: f.size ?? null },
     sourceTimestamp: toDate(f.modifiedTime ?? f.createdTime),
-  }));
+  };
+}
+
+async function fetchDriveDocs(): Promise<RagDocumentInput[]> {
+  // Fetch actual files (exclude folders so subfolders like __pycache__ don't crowd out real docs).
+  const res = await DriveService.listFiles({
+    pageSize: 50,
+    q: "mimeType != 'application/vnd.google-apps.folder' and trashed = false",
+    orderBy: "modifiedTime desc",
+  });
+  return res.files.map(toDriveRagDoc);
 }
 
 async function fetchGitHubDocs(): Promise<RagDocumentInput[]> {
@@ -351,6 +376,18 @@ export async function syncPlatformDocuments(
 ): Promise<PlatformSyncResult> {
   try {
     const docs = await PLATFORM_FETCHERS[platform]();
+    // Remove previously cached Drive folder entries so only real files remain indexed.
+    if (platform === "drive") {
+      await db
+        .delete(ragDocuments)
+        .where(
+          and(
+            eq(ragDocuments.userId, userId),
+            eq(ragDocuments.platform, "drive"),
+            sql`${ragDocuments.metadata}->>'mimeType' = 'application/vnd.google-apps.folder'`,
+          ),
+        );
+    }
     const count = await upsertDocuments(userId, docs);
     logger.info("RAG sync completed", { userId, platform, count });
     return {
@@ -480,11 +517,20 @@ export async function getRagStats(userId: string): Promise<RagStats> {
 //  Retrieval & Scoring
 // ──────────────────────────────────────────────
 
+function normalizeToken(token: string): string {
+  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
 export function tokenizeQuery(query: string): string[] {
   const raw = query
     .toLowerCase()
     .replace(/[^a-z0-9@._-]+/g, " ")
     .split(/\s+/)
+    .filter((token) => token.length >= 2 && !STOP_WORDS.has(token))
+    .map(normalizeToken)
     .filter((token) => token.length >= 2 && !STOP_WORDS.has(token));
   return [...new Set(raw)];
 }
@@ -681,9 +727,10 @@ function buildRagSystemPrompt(platform: RagPlatformSelection): string {
     `Answer the user's question using ONLY the retrieved context documents provided below.`,
     `Formatting rules:`,
     `- Ground every fact, date, sender, repo, issue, or file name in the retrieved context. Never fabricate data.`,
-    `- Use clean ## headings followed by concise bullet points (- **Label** — detail), or a clean markdown table when comparing multiple items with 2+ attributes.`,
+    `- Use clean ## headings followed by concise bullet points (- **Label** - detail), or a clean markdown table when comparing multiple items with 2+ attributes.`,
     `- Put blank lines before and after headings, lists, and tables.`,
-    `- Do NOT include bracketed citations like 【...】 — clickable source cards are rendered separately below.`,
+    `- Do NOT include bracketed citations like 【...】 - clickable source cards are rendered separately below.`,
+    `- Do NOT use em dashes (—); always use a normal dash (-).`,
     `- Do NOT use emojis or decorative symbols.`,
     `- Do NOT use horizontal rules (---).`,
     `- Keep the tone crisp, concise, and professional.`,
@@ -740,6 +787,29 @@ export async function answerWithRAG(args: {
   }
 
   let docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
+
+  // Live Drive filename search fallback: catches specific files outside the top 50 recent cache.
+  if (platform === "drive" && args.autoSyncIfEmpty !== false) {
+    const tokens = tokenizeQuery(query);
+    const hasTitleMatch =
+      tokens.length > 0 &&
+      docs.some((d) => tokens.some((t) => d.title.toLowerCase().includes(t)));
+    if (tokens.length > 0 && !hasTitleMatch) {
+      try {
+        const safeTerm = tokens[0].replace(/'/g, "\\'");
+        const searchRes = await DriveService.searchFiles(
+          `name contains '${safeTerm}' and trashed = false`,
+          15,
+        );
+        if (searchRes.files.length > 0) {
+          await upsertDocuments(args.userId, searchRes.files.map(toDriveRagDoc));
+          docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
+        }
+      } catch (err) {
+        logger.debug("RAG live Drive search fallback skipped", { error: String(err) });
+      }
+    }
+  }
 
   // Safety fallback if a platform had docs removed during refresh or scope mismatch
   if (docs.length === 0 && !shouldSync && args.autoSyncIfEmpty !== false) {
