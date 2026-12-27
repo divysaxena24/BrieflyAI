@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useClerk } from "@clerk/nextjs";
 import {
   DashboardIcon,
   MessageIcon,
@@ -56,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const pathname = usePathname();
   const collapsed = isMobileDrawer ? false : isCollapsed;
   const confirmAction = useConfirmAction();
+  const { signOut: clerkSignOut } = useClerk();
 
   const initials = userFullName
     ? userFullName
@@ -178,12 +180,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   confirmLabel: "Logout",
                   busyLabel: "Logging out…",
                   onConfirm: async () => {
-                    try {
-                      await onSignOut();
-                    } catch (err) {
-                      // Server actions that call redirect() throw internally;
-                      // navigation still happens. Surface only real failures.
-                      if (!isRedirectError(err)) throw err;
+                    if (onSignOut) {
+                      try {
+                        await clerkSignOut({ redirectUrl: "/" });
+                      } catch (err) {
+                        if (!isRedirectError(err)) throw err;
+                      }
                     }
                   },
                 })
