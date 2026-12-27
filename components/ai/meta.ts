@@ -96,11 +96,12 @@ export const INTEGRATION_ORDER: IntegrationName[] = [
   "telegram",
 ];
 
-/** Resolve an integration meta from a tool id (e.g. "gmail.summarizeInbox" → gmail). */
+/** Resolve an integration meta from a tool id (e.g. "gmail.summarizeInbox" or "rag.gmail" → gmail). */
 export function integrationOf(toolId?: string): IntegrationName | null {
   if (!toolId) return null;
-  const prefix = toolId.split(".")[0] as IntegrationName;
-  return prefix in INTEGRATIONS ? prefix : null;
+  const parts = toolId.split(".");
+  const candidate = (parts[0] === "rag" ? parts[1] : parts[0]) as IntegrationName;
+  return candidate in INTEGRATIONS ? candidate : null;
 }
 
 export function integrationLabel(integration: string | null | undefined): string {
@@ -133,6 +134,13 @@ export function toolLabel(toolId?: string | null): string {
     "telegram.chatSummary": "Chat Summary",
     "telegram.recentMessages": "Recent Messages",
     "telegram.newsDigest": "News Digest",
+    "rag.all": "RAG · All Platforms",
+    "rag.gmail": "RAG · Gmail",
+    "rag.calendar": "RAG · Calendar",
+    "rag.drive": "RAG · Drive",
+    "rag.github": "RAG · GitHub",
+    "rag.discord": "RAG · Discord",
+    "rag.telegram": "RAG · Telegram",
   };
   return labels[toolId] ?? toolId;
 }
