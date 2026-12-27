@@ -58,7 +58,43 @@ function LinkRows({ items }: { items: InlineSegment[][] }) {
   );
 }
 
-/** Render arbitrary blocks (paragraphs / lists / quotes) in order. */
+/** Responsive, styled table block for structured comparisons. */
+function DataTable({
+  headers,
+  rows,
+}: {
+  headers: InlineSegment[][];
+  rows: InlineSegment[][][];
+}) {
+  return (
+    <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80">
+      <table className="w-full border-collapse text-left text-xs">
+        <thead className="bg-zinc-50 text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400">
+          <tr>
+            {headers.map((cell, idx) => (
+              <th key={idx} className="whitespace-nowrap border-b border-zinc-200/80 px-3.5 py-2.5 dark:border-zinc-700/80">
+                <RichText segments={cell} />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+          {rows.map((row, rowIdx) => (
+            <tr key={rowIdx} className="transition-colors hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30">
+              {row.map((cell, cellIdx) => (
+                <td key={cellIdx} className="px-3.5 py-2.5 text-zinc-700 dark:text-zinc-300">
+                  <RichText segments={cell} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Render arbitrary blocks (paragraphs / lists / tables / quotes) in order. */
 function renderBlocks(blocks: ContentBlock[]) {
   return blocks.map((block, index) => {
     switch (block.kind) {
@@ -66,6 +102,8 @@ function renderBlocks(blocks: ContentBlock[]) {
         return <Prose key={index} segments={block.segments} />;
       case "list":
         return <InfoList key={index} items={block.items} />;
+      case "table":
+        return <DataTable key={index} headers={block.headers} rows={block.rows} />;
       case "quote":
         return (
           <blockquote
@@ -146,13 +184,16 @@ export function ResponseRenderer({
   const integration: IntegrationName | null = integrationOf(tool);
   const parsed = parseResponse(content);
 
-  // Request-level failures (no content at all).
-  if ((!content || content.trim().length === 0) && aiError) {
+  const hasContent = Boolean(content && content.trim().length > 0);
+  const hasSources = Boolean(sources && sources.length > 0);
+
+  // Request-level failures (no content and no retrieved sources).
+  if (!hasContent && aiError && !hasSources) {
     return <ErrorState message={aiError.message} code={aiError.code} integration={integration} />;
   }
 
-  // Empty responses become friendly empty states.
-  if (parsed.empty) {
+  // Empty responses become friendly empty states (unless showing sources with aiError).
+  if (parsed.empty && !(aiError && hasSources)) {
     return <EmptyState integration={integration} />;
   }
 
@@ -191,9 +232,12 @@ export function ResponseRenderer({
           <SummarySection segments={leadParagraphs.flat()} />
         )}
 
-        {/* Leading highlights / lists without a heading. */}
+        {/* Leading highlights / lists / tables without a heading. */}
         {leadExtras.map((block, index) => {
           if (block.kind === "list") return <InsightSection key={index} items={block.items} />;
+          if (block.kind === "table") {
+            return <DataTable key={index} headers={block.headers} rows={block.rows} />;
+          }
           return (
             <div key={index} className="space-y-2">
               {renderBlocks([block])}
