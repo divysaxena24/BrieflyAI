@@ -45,9 +45,30 @@ export class GmailService {
       const messagesMeta = idsResp.messages ?? [];
       const nextPageToken = idsResp.nextPageToken ?? null;
 
-      // throttle metadata fetches to avoid hitting quota and N+1 issues
-      const detailPromises = messagesMeta.map((m: any) => limiter(() => client.getMessageMetadata(m.id)));
-      const details = await Promise.all(detailPromises);
+      // throttle metadata fetches and isolate per-message failures with allSettled
+      const settled = await Promise.allSettled(
+        messagesMeta.map((m: any) => limiter(() => client.getMessageMetadata(m.id))),
+      );
+      const details: any[] = [];
+      let failedCount = 0;
+      let firstError: unknown;
+      for (const outcome of settled) {
+        if (outcome.status === "fulfilled") {
+          details.push(outcome.value);
+        } else {
+          failedCount++;
+          if (firstError === undefined) firstError = outcome.reason;
+        }
+      }
+      if (details.length === 0 && failedCount > 0) {
+        throw firstError;
+      }
+      if (failedCount > 0) {
+        glogger.warn("GmailService: partial metadata fetch failure", {
+          succeeded: details.length,
+          failed: failedCount,
+        });
+      }
       const messages = details.map((d: any) => buildMessageSummaryFromGmail(d));
 
       glogger.info("GmailService: messages returned", { count: messages.length });
@@ -137,8 +158,29 @@ export class GmailService {
       const idsResp = await client.listMessageIds({ q, maxResults, pageToken });
       const messagesMeta = idsResp.messages ?? [];
       const nextPageToken = idsResp.nextPageToken ?? null;
-      const detailPromises = messagesMeta.map((m: any) => limiter(() => client.getMessageMetadata(m.id)));
-      const details = await Promise.all(detailPromises);
+      const settled = await Promise.allSettled(
+        messagesMeta.map((m: any) => limiter(() => client.getMessageMetadata(m.id))),
+      );
+      const details: any[] = [];
+      let failedCount = 0;
+      let firstError: unknown;
+      for (const outcome of settled) {
+        if (outcome.status === "fulfilled") {
+          details.push(outcome.value);
+        } else {
+          failedCount++;
+          if (firstError === undefined) firstError = outcome.reason;
+        }
+      }
+      if (details.length === 0 && failedCount > 0) {
+        throw firstError;
+      }
+      if (failedCount > 0) {
+        glogger.warn("GmailService: partial search metadata failure", {
+          succeeded: details.length,
+          failed: failedCount,
+        });
+      }
       const messages = details.map((d: any) => buildMessageSummaryFromGmail(d));
       glogger.info("GmailService: search completed", { count: messages.length });
       // Log activity asynchronously — never block the response
