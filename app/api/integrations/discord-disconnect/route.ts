@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { logger } from "@/lib/logger";
-import { getUserIntegrationByPlatform, findUserByAuthId, logActivity } from "@/lib/db/queries";
+import { getUserIntegrationByPlatform, logActivity } from "@/lib/db/queries";
 import discordTokenManager from "@/lib/services/integrations/discordTokenManager";
 
 export const dynamic = "force-dynamic";
@@ -11,15 +10,11 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   registry.bootstrapProviders();
 
-  const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
-
-  const { data: userData } = await supabase.auth.getUser();
-  const authUserId = userData?.user?.id;
+  const authUserId = await getAuthUserId();
   if (!authUserId) return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
 
-  // Convert Supabase auth UUID → application user UUID (integrations.user_id references users.id)
-  const appUser = await findUserByAuthId(authUserId);
+  // Convert Clerk auth ID → application user UUID (integrations.user_id references users.id)
+  const appUser = await ensureAppUser();
   if (!appUser) return NextResponse.json({ message: "Application user not found" }, { status: 404 });
   const userId = appUser.id;
 
