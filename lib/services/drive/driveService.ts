@@ -30,13 +30,13 @@ export class DriveService {
     return { client: new DriveClient(token.accessToken), integration };
   }
 
-  static async listFiles(params: { pageSize?: number; pageToken?: string; folderId?: string } = {}): Promise<ListFilesResult> {
+  static async listFiles(params: { pageSize?: number; pageToken?: string; folderId?: string; q?: string; orderBy?: string } = {}): Promise<ListFilesResult> {
     glogger.info("DriveService: listFiles request received", { params });
     const { client, integration } = await DriveService.createClientForUser();
     try {
-      let q: string | undefined = undefined;
-      if (params.folderId) q = `'${params.folderId}' in parents and trashed = false`;
-      const res = await client.listFiles({ q, pageSize: params.pageSize, pageToken: params.pageToken, orderBy: "folder,modifiedTime desc" });
+      let q: string | undefined = params.q;
+      if (!q && params.folderId) q = `'${params.folderId.replace(/'/g, "\\'")}' in parents and trashed = false`;
+      const res = await client.listFiles({ q, pageSize: params.pageSize, pageToken: params.pageToken, orderBy: params.orderBy ?? "folder,modifiedTime desc" });
       const files = (res.files ?? []).map((f: any) => DriveService.toDriveFile(f));
 
       // cache files metadata in centralized google cache
