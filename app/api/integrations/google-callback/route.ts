@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { logger } from "@/lib/logger";
 import { db, integrations, oauthTokens } from "@/lib/db";
 import { eq } from "drizzle-orm";
-import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, findUserByAuthId, logActivity } from "@/lib/db/queries";
+import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, logActivity } from "@/lib/db/queries";
 import { fetchGoogleUserInfo } from "@/lib/services/google-userinfo";
+import { getGoogleRedirectUri } from "@/lib/services/integrations/googleProvider";
 
 export const dynamic = "force-dynamic";
 
@@ -48,15 +49,13 @@ export async function GET(request: Request) {
   const platform = parsed.platform ?? "google";
 
   // Resolve the application user from the authenticated session
-  const supabase = createClient(cookieStore);
-  const { data: userData } = await supabase.auth.getUser();
-  const authUserId = userData?.user?.id;
+  const authUserId = await getAuthUserId();
   if (!authUserId) {
     logger.warn("Google callback: not authenticated");
     return NextResponse.json({ message: "Not authenticated" }, { status: 401 });
   }
 
-  const appUser = await findUserByAuthId(authUserId);
+  const appUser = await ensureAppUser();
   if (!appUser) {
     logger.error("Google callback: application user not found", { authUserId });
     return NextResponse.json({ message: "Application user not found" }, { status: 404 });
@@ -65,25 +64,29 @@ export async function GET(request: Request) {
   const userId = appUser.id;
 
   // Exchange code for tokens
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  const redirectUri = getGoogleRedirectUri();
+
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       code,
-      client_id: process.env.GOOGLE_CLIENT_ID ?? "",
-      client_secret: process.env.GOOGLE_CLIENT_SECRET ?? "",
-      redirect_uri: process.env.GOOGLE_REDIRECT_URI ?? "",
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
       grant_type: "authorization_code",
     }),
   });
 
   const tokenJson = await tokenRes.json();
   if (!tokenRes.ok) {
-    logger.error("Google token exchange failed", { tokenJson });
-    return NextResponse.json({ message: "Token exchange failed" }, { status: 500 });
+    logger.error("Google token exchange failed", { tokenJson, redirectUri });
+    return NextResponse.json({ message: "Token exchange failed", details: tokenJson }, { status: 500 });
   }
 
-  const { access_token, refresh_token, expires_in, scope, id_token } = tokenJson as any;
+  const { access_token, refresh_token, expires_in, scope } = tokenJson as any;
 
   // Upsert integration record for the provided platform (keep platform like 'gmail' so UI remains compatible)
   let integration = await getUserIntegrationByPlatform(userId, platform);
