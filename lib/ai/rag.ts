@@ -13,6 +13,7 @@ import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { productionGroqClient, type GroqClient } from "./groq";
 import { sanitizeForLLM } from "./sanitize";
+import { settleTasks } from "@/lib/utils/concurrency";
 import type { AIOrchestratorResult } from "./orchestrator";
 import type { AIToolSource } from "./tools";
 import GmailService from "@/lib/services/gmail/gmailService";
@@ -245,15 +246,16 @@ async function fetchGitHubDocs(): Promise<RagDocumentInput[]> {
     });
   }
 
-  // Pull open issues from up to 5 most recently updated non-fork repos
+  // Pull open issues from up to 5 most recently updated non-fork repos concurrently.
   const topRepos = reposRes.repositories.filter((r) => !r.isFork).slice(0, 5);
-  await Promise.allSettled(
-    topRepos.map(async (r) => {
-      const [owner, repo] = r.fullName.split("/");
-      if (!owner || !repo) return;
-      const issuesRes = await GitHubService.listIssues(owner, repo, { state: "open", perPage: 10 });
-      for (const issue of issuesRes.issues ?? []) {
-        docs.push({
+  const issueBatch = await settleTasks(
+    topRepos.map((r) => ({
+      label: r.fullName,
+      run: async () => {
+        const [owner, repo] = r.fullName.split("/");
+        if (!owner || !repo) return [] as RagDocumentInput[];
+        const issuesRes = await GitHubService.listIssues(owner, repo, { state: "open", perPage: 10 });
+        return (issuesRes.issues ?? []).map((issue): RagDocumentInput => ({
           platform: "github",
           sourceType: "issue",
           externalId: `github:issue:${r.fullName}#${issue.number}`,
@@ -264,10 +266,21 @@ async function fetchGitHubDocs(): Promise<RagDocumentInput[]> {
           url: issue.htmlUrl,
           metadata: { repo: r.fullName, number: issue.number, labels: issue.labels ?? [] },
           sourceTimestamp: toDate(issue.updatedAt),
-        });
-      }
-    }),
+        }));
+      },
+    })),
+    { concurrency: 5 },
   );
+
+  for (const item of issueBatch.fulfilled) {
+    docs.push(...item.value);
+  }
+  if (issueBatch.rejected.length > 0) {
+    logger.warn("RAG GitHub partial issue fetch failure", {
+      failedRepos: issueBatch.rejected.map((f) => f.label),
+      succeededRepos: issueBatch.fulfilled.length,
+    });
+  }
 
   return docs;
 }
@@ -282,41 +295,69 @@ async function fetchDiscordDocs(): Promise<RagDocumentInput[]> {
     content: truncate(
       `Discord Server: ${g.name}\nOwner: ${g.owner ? "yes" : "no"}\nMembers: ${g.memberCount ?? "unknown"}\nJoined: ${g.joinedAt ?? "unknown"}\nFeatures: ${(g.features ?? []).join(", ")}\nNote: Reading channel messages requires a Discord Bot.`,
     ),
-    url: null,
+    url: `https://discord.com/channels/${g.id}`,
     metadata: { guildId: g.id, owner: g.owner, memberCount: g.memberCount },
     sourceTimestamp: toDate(g.joinedAt),
   }));
 }
 
+function toTelegramRagDoc(
+  chat: { id: number; title?: string | null; username?: string | null; type?: string | null },
+  msg: { id: number; senderName?: string | null; text?: string | null; date?: string | null },
+): RagDocumentInput {
+  const label = chat.title || chat.username || `Chat ${chat.id}`;
+  const sender = msg.senderName ?? "Unknown";
+  const timeLabel = formatEventTimeLabel(msg.date);
+  const titleBase = `${label} - ${sender}`;
+  const url = chat.username ? `https://t.me/${chat.username}/${msg.id}` : null;
+  return {
+    platform: "telegram",
+    sourceType: "message",
+    externalId: `telegram:${chat.id}:${msg.id}`,
+    title: truncate(timeLabel ? `${titleBase} · ${timeLabel}` : titleBase, 240),
+    content: truncate(
+      `Chat: ${label} (${chat.type ?? "chat"})\nFrom: ${sender}\nDate: ${msg.date ?? ""}\nText: ${msg.text || "[media/non-text message]"}`,
+    ),
+    url,
+    metadata: { chatId: chat.id, chatTitle: label, chatUsername: chat.username ?? null, messageId: msg.id },
+    sourceTimestamp: toDate(msg.date),
+  };
+}
+
 async function fetchTelegramDocs(): Promise<RagDocumentInput[]> {
   const chatsRes = await TelegramService.listChats();
-  const docs: RagDocumentInput[] = [];
+  const targetChats = chatsRes.chats.slice(0, 10);
 
-  for (const chat of chatsRes.chats.slice(0, 10)) {
-    try {
-      const msgRes = await TelegramService.listMessages(String(chat.id), 15);
-      for (const msg of msgRes.messages ?? []) {
-        const label = chat.title || chat.username || `Chat ${chat.id}`;
-        const sender = msg.senderName ?? "Unknown";
-        docs.push({
-          platform: "telegram",
-          sourceType: "message",
-          externalId: `telegram:${chat.id}:${msg.id}`,
-          title: truncate(`${label} — ${sender}`, 240),
-          content: truncate(
-            `Chat: ${label} (${chat.type ?? "chat"})\nFrom: ${sender}\nDate: ${msg.date ?? ""}\nText: ${msg.text || "[media/non-text message]"}`,
-          ),
-          url: null,
-          metadata: { chatId: chat.id, chatTitle: label, messageId: msg.id },
-          sourceTimestamp: toDate(msg.date),
-        });
-      }
-    } catch (err) {
-      logger.debug("RAG Telegram chat fetch skipped", { chatId: chat.id, error: String(err) });
-    }
+  const batch = await settleTasks(
+    targetChats.map((chat) => ({
+      label: String(chat.id),
+      run: async () => {
+        // Request up to 100 and keep the newest 20 (Telegram /getUpdates returns oldest-first).
+        const msgRes = await TelegramService.listMessages(String(chat.id), 100);
+        const newest = [...(msgRes.messages ?? [])]
+          .sort((a, b) => {
+            const ta = toDate(a.date)?.getTime() ?? 0;
+            const tb = toDate(b.date)?.getTime() ?? 0;
+            return tb - ta;
+          })
+          .slice(0, 20);
+        return newest.map((msg) => toTelegramRagDoc(chat, msg));
+      },
+    })),
+    { concurrency: 4 },
+  );
+
+  if (batch.rejected.length > 0) {
+    logger.warn("RAG Telegram partial chat fetch failure", {
+      failedChats: batch.rejected.map((f) => f.label),
+      succeededChats: batch.fulfilled.length,
+    });
+  }
+  if (batch.allFailed) {
+    throw new AppError("Failed to fetch messages from all Telegram chats", 502, "telegram_error");
   }
 
-  return docs;
+  return batch.fulfilled.flatMap((item) => item.value);
 }
 
 const PLATFORM_FETCHERS: Record<RagPlatform, () => Promise<RagDocumentInput[]>> = {
@@ -430,20 +471,39 @@ export async function syncAllConnectedPlatforms(
   if (existing) return existing;
 
   const targets: RagPlatform[] = selection === "all" ? [...RAG_PLATFORMS] : [selection];
-  const promise = Promise.allSettled(
-    targets.map((platform) => syncPlatformDocuments(userId, platform)),
+  const promise = settleTasks(
+    targets.map((platform) => ({
+      label: platform,
+      run: () => syncPlatformDocuments(userId, platform),
+    })),
+    { concurrency: 6 },
   )
-    .then((settled) =>
-      settled.map((result, idx) => {
-        if (result.status === "fulfilled") return result.value;
+    .then((batch) => {
+      const results: PlatformSyncResult[] = targets.map((platform) => {
+        const hit = batch.fulfilled.find((f) => f.label === platform);
+        if (hit) return hit.value;
+        const fail = batch.rejected.find((r) => r.label === platform);
         return {
-          platform: targets[idx],
+          platform,
           status: "error" as const,
           count: 0,
-          error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+          error: fail?.error instanceof Error ? fail.error.message : String(fail?.error ?? "Unknown error"),
         };
-      }),
-    )
+      });
+
+      const synced = results.filter((r) => r.status === "synced").length;
+      const errored = results.filter((r) => r.status === "error").length;
+      const skipped = results.filter((r) => r.status === "skipped").length;
+      if (errored > 0) {
+        logger.warn("RAG sync completed with partial failures", {
+          selection,
+          synced,
+          errored,
+          skipped,
+        });
+      }
+      return results;
+    })
     .finally(() => {
       inFlightSyncs.delete(key);
     });
@@ -815,6 +875,32 @@ export async function answerWithRAG(args: {
   if (docs.length === 0 && !shouldSync && args.autoSyncIfEmpty !== false) {
     syncResults = await syncAllConnectedPlatforms(args.userId, platform);
     docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
+  }
+
+  // Live Telegram message search fallback: catches matching messages not in the recent 20/chat cache.
+  if (platform === "telegram" && args.autoSyncIfEmpty !== false) {
+    const tokens = tokenizeQuery(query);
+    const hasMatch =
+      tokens.length > 0 &&
+      docs.some((d) =>
+        tokens.some(
+          (t) => d.title.toLowerCase().includes(t) || d.content.toLowerCase().includes(t),
+        ),
+      );
+    if (tokens.length > 0 && !hasMatch) {
+      try {
+        const searchRes = await TelegramService.searchMessages({ query: tokens[0], limit: 15 });
+        if (searchRes.messages.length > 0) {
+          const fallbackDocs = searchRes.messages.map((msg) =>
+            toTelegramRagDoc({ id: msg.chatId }, msg),
+          );
+          await upsertDocuments(args.userId, fallbackDocs);
+          docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
+        }
+      } catch (err) {
+        logger.debug("RAG live Telegram search fallback skipped", { error: String(err) });
+      }
+    }
   }
 
   const now = new Date().toISOString();
