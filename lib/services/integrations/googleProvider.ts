@@ -7,39 +7,13 @@ import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, updateIntegrationStatus } from "@/lib/db/queries";
 import type { Provider, ConnectParams, ConnectResult, DisconnectParams, DisconnectResult, StatusResult, RefreshResult } from "./types";
 import tokenManager from "./googleTokenManager";
+import { resolveOAuthRedirectUri } from "./redirectUri";
 
 /**
  * Resolves the canonical Google OAuth redirect URI.
- *
- * Rules:
- * 1. Explicit `GOOGLE_REDIRECT_URI` environment variable if defined (trimmed, trailing slashes removed).
- * 2. Vercel production system env `VERCEL_PROJECT_PRODUCTION_URL`.
- * 3. Vercel deployment system env `VERCEL_URL`.
- * 4. Production fallback to `https://briefly-ai-tau.vercel.app/api/integrations/google-callback`.
- * 5. Local development fallback to `http://localhost:3000/api/integrations/google-callback`.
  */
 export function getGoogleRedirectUri(): string {
-  const envUri = process.env.GOOGLE_REDIRECT_URI?.trim();
-  if (envUri) {
-    return envUri.replace(/\/+$/, "");
-  }
-
-  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-  if (vercelProd) {
-    return `https://${vercelProd.replace(/\/+$/, "")}/api/integrations/google-callback`;
-  }
-
-  const vercelUrl = process.env.VERCEL_URL?.trim();
-  if (vercelUrl) {
-    const host = vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    return `https://${host}/api/integrations/google-callback`;
-  }
-
-  if (process.env.NODE_ENV === "production") {
-    return "https://briefly-ai-tau.vercel.app/api/integrations/google-callback";
-  }
-
-  return "http://localhost:3000/api/integrations/google-callback";
+  return resolveOAuthRedirectUri(process.env.GOOGLE_REDIRECT_URI, "/api/integrations/google-callback");
 }
 
 /**
