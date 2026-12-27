@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { withHandler } from "@/lib/api/handler";
 import { requireAppUserId } from "@/lib/api/auth";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { validateSchema } from "@/lib/validators";
 import {
   getSettings,
@@ -34,14 +35,16 @@ const updateSchema = z
   });
 
 /** Load the current user's profile + preferences. */
-export const GET = withHandler(async () => {
+export const GET = withHandler(async (request: Request) => {
   const userId = await requireAppUserId();
+  await enforceRateLimit(request, "general", userId);
   return { message: "Settings retrieved", data: await getSettings(userId) };
 });
 
 /** Update the profile and/or preferences. */
 export const PATCH = withHandler(async (request: Request) => {
   const userId = await requireAppUserId();
+  await enforceRateLimit(request, "general", userId);
   const body = validateSchema(updateSchema, await request.json());
 
   const data: Record<string, unknown> = {};
