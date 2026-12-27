@@ -122,10 +122,28 @@ function rateLimitHeaderLog(res: Response): Record<string, unknown> {
 export const GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
 /**
- * Default model. `llama-3.3-70b-versatile` is a long-supported Groq model
- * (see https://console.groq.com/docs/models); `GROQ_MODEL` overrides it.
+ * Default model. `openai/gpt-oss-120b` is verified available on the configured
+ * Groq account (see https://console.groq.com/docs/models); `GROQ_MODEL` overrides it.
  */
-export const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+
+/**
+ * Fallback models tried in order when the primary model returns 404 /
+ * `model_not_found`. `GROQ_FALLBACK_MODEL` can prepend a custom override.
+ */
+export const DEFAULT_FALLBACK_GROQ_MODELS = [
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+] as const;
+
+export function getGroqFallbackModels(primaryModel: string): string[] {
+  const envFallback = process.env.GROQ_FALLBACK_MODEL?.trim();
+  const candidates = [
+    ...(envFallback ? [envFallback] : []),
+    ...DEFAULT_FALLBACK_GROQ_MODELS,
+  ];
+  return [...new Set(candidates)].filter((m) => m && m !== primaryModel);
+}
 
 /** Default maximum tokens for a generated response. */
 export const DEFAULT_GROQ_MAX_TOKENS = 600;
@@ -312,66 +330,92 @@ export class GroqService implements GroqClient {
       injectedData: injectedData.length > 0 ? injectedData : undefined,
     });
 
-    const body: Record<string, unknown> = {
-      model: this.model,
-      messages: options.messages,
-      temperature: options.temperature ?? 0.3,
-      max_tokens: options.maxTokens ?? DEFAULT_GROQ_MAX_TOKENS,
-    };
-    if (options.jsonMode) {
-      body.response_format = { type: "json_object" };
-    }
+    const candidateModels = [this.model, ...getGroqFallbackModels(this.model)];
+    let activeModel = this.model;
+    let res!: Response;
+    let lastErrorStatus: number | null = null;
+    let lastErrorBody = "";
 
-    const payloadJson = JSON.stringify(body);
-    groqDebug({
-      event: "payload",
-      requestId,
-      payloadChars: payloadJson.length,
-      payloadBytes: new TextEncoder().encode(payloadJson).length,
-    });
+    for (let i = 0; i < candidateModels.length; i++) {
+      activeModel = candidateModels[i];
+      const body: Record<string, unknown> = {
+        model: activeModel,
+        messages: options.messages,
+        temperature: options.temperature ?? 0.3,
+        max_tokens: options.maxTokens ?? DEFAULT_GROQ_MAX_TOKENS,
+      };
+      if (options.jsonMode) {
+        body.response_format = { type: "json_object" };
+      }
 
-    let res: Response;
-    try {
-      res = await fetch(GROQ_CHAT_ENDPOINT, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: payloadJson,
-        signal: AbortSignal.timeout(GROQ_TIMEOUT_MS),
-      });
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      groqDebug({
-        event: "response",
-        requestId,
-        httpStatus: null,
-        durationMs: Date.now() - startedAt,
-        classification: "Timeout / Network",
-        error: detail,
-      });
-      logger.warn("Groq: request failed", { error: detail });
-      throw new AppError("Groq request failed", 502, "groq_error", detail);
+      const payloadJson = JSON.stringify(body);
+      if (i === 0) {
+        groqDebug({
+          event: "payload",
+          requestId,
+          payloadChars: payloadJson.length,
+          payloadBytes: new TextEncoder().encode(payloadJson).length,
+        });
+      }
+
+      try {
+        res = await fetch(GROQ_CHAT_ENDPOINT, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${key}`,
+            "Content-Type": "application/json",
+          },
+          body: payloadJson,
+          signal: AbortSignal.timeout(GROQ_TIMEOUT_MS),
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        groqDebug({
+          event: "response",
+          requestId,
+          httpStatus: null,
+          durationMs: Date.now() - startedAt,
+          classification: "Timeout / Network",
+          error: detail,
+        });
+        logger.warn("Groq: request failed", { error: detail });
+        throw new AppError("Groq request failed", 502, "groq_error", detail);
+      }
+
+      if (res.ok) break;
+
+      lastErrorStatus = res.status;
+      try {
+        lastErrorBody = await res.text();
+      } catch {
+        lastErrorBody = "";
+      }
+
+      const isMissingModel =
+        res.status === 404 || lastErrorBody.toLowerCase().includes("model_not_found");
+      if (isMissingModel && i < candidateModels.length - 1) {
+        logger.warn("Groq: model unavailable, trying fallback", {
+          model: activeModel,
+          fallback: candidateModels[i + 1],
+          status: res.status,
+        });
+        continue;
+      }
+      break;
     }
 
     const durationMs = Date.now() - startedAt;
     const rateLimitHeaders = rateLimitHeaderLog(res);
 
     if (!res.ok) {
-      let bodyText = "";
-      try {
-        bodyText = await res.text();
-      } catch {
-        bodyText = "";
-      }
+      const bodyText = lastErrorBody;
       // 6-9) Status + rate-limit headers + full raw body + timing + classification.
       // Full body is logged for error responses only (Groq error bodies never
       // contain the key); success bodies are summarized to avoid echoing data.
       groqDebug({
         event: "response",
         requestId,
-        httpStatus: res.status,
+        httpStatus: lastErrorStatus ?? res.status,
         durationMs,
         rateLimitHeaders,
         rawBody: bodyText,
@@ -381,6 +425,7 @@ export class GroqService implements GroqClient {
       // mapping, so the real failure reason is never lost. Never log the key.
       logger.warn("Groq: non-OK response", {
         status: res.status,
+        model: activeModel,
         bodyPreview: bodyText.slice(0, 500),
       });
       let parsed: unknown;
