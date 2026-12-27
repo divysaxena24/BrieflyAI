@@ -113,6 +113,8 @@ vi.mock("@/lib/db/queries", () => ({
 
 vi.mock("@/lib/auth", () => ({
   getCurrentUser: h.queries.getCurrentUser,
+  getAuthUserId: vi.fn(async () => "auth-1"),
+  ensureAppUser: h.queries.findUserByAuthId,
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -125,12 +127,6 @@ vi.mock("@/lib/logger", () => ({
 
 vi.mock("@/lib/services/integrations/registry", () => ({
   registry: { bootstrapProviders: vi.fn() },
-}));
-
-vi.mock("@/utils/supabase/server", () => ({
-  createClient: vi.fn(() => ({
-    auth: { getUser: vi.fn(async () => ({ data: { user: { id: "auth-1" } } })) },
-  })),
 }));
 
 vi.mock("next/headers", () => ({
