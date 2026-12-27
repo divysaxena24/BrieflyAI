@@ -4,9 +4,43 @@ import crypto from "crypto";
 import querystring from "querystring";
 import { db, oauthTokens } from "@/lib/db";
 import { eq } from "drizzle-orm";
-import { createIntegration, getUserIntegrationByPlatform, updateIntegrationStatus } from "@/lib/db/queries";
+import { getUserIntegrationByPlatform, updateIntegrationStatus } from "@/lib/db/queries";
 import type { Provider, ConnectParams, ConnectResult, DisconnectParams, DisconnectResult, StatusResult, RefreshResult } from "./types";
 import tokenManager from "./googleTokenManager";
+
+/**
+ * Resolves the canonical Google OAuth redirect URI.
+ *
+ * Rules:
+ * 1. Explicit `GOOGLE_REDIRECT_URI` environment variable if defined (trimmed, trailing slashes removed).
+ * 2. Vercel production system env `VERCEL_PROJECT_PRODUCTION_URL`.
+ * 3. Vercel deployment system env `VERCEL_URL`.
+ * 4. Production fallback to `https://briefly-ai-tau.vercel.app/api/integrations/google-callback`.
+ * 5. Local development fallback to `http://localhost:3000/api/integrations/google-callback`.
+ */
+export function getGoogleRedirectUri(): string {
+  const envUri = process.env.GOOGLE_REDIRECT_URI?.trim();
+  if (envUri) {
+    return envUri.replace(/\/+$/, "");
+  }
+
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd) {
+    return `https://${vercelProd.replace(/\/+$/, "")}/api/integrations/google-callback`;
+  }
+
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) {
+    const host = vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    return `https://${host}/api/integrations/google-callback`;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    return "https://briefly-ai-tau.vercel.app/api/integrations/google-callback";
+  }
+
+  return "http://localhost:3000/api/integrations/google-callback";
+}
 
 /**
  * GoogleProvider implements Provider interface for Google OAuth (Gmail/Calendar/Drive groups).
@@ -19,11 +53,15 @@ export class GoogleProvider implements Provider {
   capabilities = { supportsDisconnect: true, supportsRefresh: true, requiresOAuth: true };
 
   async validateConfiguration(): Promise<boolean> {
-    const clientId = process.env.GOOGLE_CLIENT_ID;
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    const redirectUri = process.env.GOOGLE_REDIRECT_URI;
+    const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+    const redirectUri = getGoogleRedirectUri();
     if (!clientId || !clientSecret || !redirectUri) {
-      logger.warn("GoogleProvider.validateConfiguration: missing env vars");
+      logger.warn("GoogleProvider.validateConfiguration: missing env vars", {
+        hasClientId: Boolean(clientId),
+        hasClientSecret: Boolean(clientSecret),
+        hasRedirectUri: Boolean(redirectUri),
+      });
       return false;
     }
     return true;
@@ -34,8 +72,8 @@ export class GoogleProvider implements Provider {
       throw new AppError("Google OAuth configuration is missing", 500, "missing_config");
     }
 
-    const clientId = process.env.GOOGLE_CLIENT_ID!;
-    const redirectUri = process.env.GOOGLE_REDIRECT_URI!;
+    const clientId = process.env.GOOGLE_CLIENT_ID!.trim();
+    const redirectUri = getGoogleRedirectUri();
 
     const scope = [
       "openid",
