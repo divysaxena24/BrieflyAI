@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { logger } from "@/lib/logger";
+import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const platform = url.searchParams.get("platform") ?? "github";
-  const next = url.searchParams.get("next") ?? "/dashboard";
+  const next = getSafeNextPath(url.searchParams.get("next"), "/dashboard");
 
   const provider = registry.getProvider("github");
   const res = await provider.connect({ userId, platform });
