@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { db, users } from "@/lib/db";
 
 /**
- * Find a user by their Supabase auth_user_id.
+ * Find a user by their Clerk auth_user_id (e.g. "user_...").
  */
 export async function findUserByAuthId(authUserId: string) {
   const result = await db
@@ -49,12 +49,31 @@ export interface CreateUserInput {
 }
 
 /**
- * Create a new user record. No-op if the auth_user_id already exists.
- * Returns the created or existing user.
+ * Create a new user record, or return the existing one.
+ * If a record already exists with the same email (e.g. migrated from Supabase Auth),
+ * link it to the new Clerk `authUserId` so integrations and preferences stay intact.
  */
 export async function createUser(input: CreateUserInput) {
   const existing = await findUserByAuthId(input.authUserId);
   if (existing) return existing;
+
+  if (input.email) {
+    const byEmail = await findUserByEmail(input.email);
+    if (byEmail) {
+      const updated = await db
+        .update(users)
+        .set({
+          authUserId: input.authUserId,
+          fullName: input.fullName ?? byEmail.fullName,
+          avatarUrl: input.avatarUrl ?? byEmail.avatarUrl,
+          provider: input.provider ?? byEmail.provider ?? "clerk",
+          updatedAt: new Date(),
+        })
+        .where(eq(users.id, byEmail.id))
+        .returning();
+      return updated[0] ?? byEmail;
+    }
+  }
 
   const result = await db
     .insert(users)
@@ -63,7 +82,7 @@ export async function createUser(input: CreateUserInput) {
       email: input.email,
       fullName: input.fullName,
       avatarUrl: input.avatarUrl,
-      provider: input.provider ?? "email",
+      provider: input.provider ?? "clerk",
     })
     .returning();
 
