@@ -1,7 +1,8 @@
 import { withHandler } from "@/lib/api/handler";
 import { aiService } from "@/lib/services/ai";
-import { ensureAppUser } from "@/lib/auth";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { logger } from "@/lib/logger";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { validateSchema } from "@/lib/validators";
 import { chatMessageSchema } from "@/lib/validators/ai";
 import { AppError } from "@/lib/errors";
@@ -27,6 +28,9 @@ export const POST = withHandler(async (request: Request) => {
   const platform = validated.platform ?? "all";
 
   let userId: string | undefined;
+  const authUserId = await getAuthUserId();
+  await enforceRateLimit(request, "ai", authUserId);
+
   if (mode === "rag") {
     const appUser = await ensureAppUser();
     if (!appUser) {
