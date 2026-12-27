@@ -17,6 +17,7 @@ export default function SignUpPage() {
         routing="path"
         signInUrl="/sign-in"
         fallbackRedirectUrl="/dashboard"
+        forceRedirectUrl="/dashboard"
       />
     </div>
   );
