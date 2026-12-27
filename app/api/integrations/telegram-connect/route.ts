@@ -1,10 +1,8 @@
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { withHandler } from "@/lib/api/handler";
 import { validateSchema } from "@/lib/validators";
 import { telegramConnectSchema } from "@/lib/validators/telegram";
-import { findUserByAuthId } from "@/lib/db/queries";
 import { AppError } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
@@ -18,15 +16,12 @@ export const dynamic = "force-dynamic";
 export const POST = withHandler(async (request: Request) => {
   registry.bootstrapProviders();
 
-  // Authenticate the current user (same pattern as GitHub/Discord routes)
-  const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
-  const { data: userData } = await supabase.auth.getUser();
-  const authUserId = userData?.user?.id;
+  // Authenticate the current user
+  const authUserId = await getAuthUserId();
   if (!authUserId) throw new AppError("Unauthorized", 401, "authentication_required");
 
-  // Resolve auth.users.id → users.id (integrations.user_id references users.id)
-  const appUser = await findUserByAuthId(authUserId);
+  // Resolve Clerk user ID → users.id (integrations.user_id references users.id)
+  const appUser = await ensureAppUser();
   if (!appUser) throw new AppError("Application user not found", 404, "user_not_found");
   const userId = appUser.id;
 
