@@ -134,13 +134,13 @@ export function toolLabel(toolId?: string | null): string {
     "telegram.chatSummary": "Chat Summary",
     "telegram.recentMessages": "Recent Messages",
     "telegram.newsDigest": "News Digest",
-    "rag.all": "RAG · All Platforms",
-    "rag.gmail": "RAG · Gmail",
-    "rag.calendar": "RAG · Calendar",
-    "rag.drive": "RAG · Drive",
-    "rag.github": "RAG · GitHub",
-    "rag.discord": "RAG · Discord",
-    "rag.telegram": "RAG · Telegram",
+    "rag.all": "All Platforms",
+    "rag.gmail": "Gmail",
+    "rag.calendar": "Calendar",
+    "rag.drive": "Drive",
+    "rag.github": "GitHub",
+    "rag.discord": "Discord",
+    "rag.telegram": "Telegram",
   };
   return labels[toolId] ?? toolId;
 }
