@@ -1,5 +1,6 @@
 import { withHandler } from "@/lib/api/handler";
 import { aiService } from "@/lib/services/ai";
+import { ensureAppUser } from "@/lib/auth";
 import { logger } from "@/lib/logger";
 import { validateSchema } from "@/lib/validators";
 import { chatMessageSchema } from "@/lib/validators/ai";
@@ -22,8 +23,29 @@ export const POST = withHandler(async (request: Request) => {
     throw new AppError("Request body is missing or contains invalid JSON.", 400, "invalid_json");
   }
   const validated = validateSchema(chatMessageSchema, body);
-  logger.info("AI request validated", { len: String((validated.message || "").length) });
+  const mode = validated.mode ?? "rag";
+  const platform = validated.platform ?? "all";
 
-  const res = await aiService.generateSummary(validated.message);
+  let userId: string | undefined;
+  if (mode === "rag") {
+    const appUser = await ensureAppUser();
+    if (!appUser) {
+      throw new AppError("Unauthorized", 401, "authentication_required");
+    }
+    userId = appUser.id;
+  }
+
+  logger.info("AI request validated", {
+    len: String((validated.message || "").length),
+    mode,
+    platform,
+  });
+
+  const res = await aiService.generateSummary(validated.message, {
+    userId,
+    platform,
+    mode,
+    history: validated.history,
+  });
   return { message: "Summary generated", data: res };
 });
