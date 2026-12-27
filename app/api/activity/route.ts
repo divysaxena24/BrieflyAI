@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { createClient } from "@/utils/supabase/server";
-import { getActivityLogs, findUserByAuthId } from "@/lib/db/queries";
+import { ensureAppUser, getAuthUserId } from "@/lib/auth";
+import { getActivityLogs } from "@/lib/db/queries";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -10,15 +9,12 @@ export async function GET() {
   logger.debug("GET /api/activity - handler");
 
   try {
-    const cookieStore = await cookies();
-    const supabase = createClient(cookieStore);
-    const { data: userData } = await supabase.auth.getUser();
-    const authUserId = userData?.user?.id;
+    const authUserId = await getAuthUserId();
     if (!authUserId) {
       return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    const appUser = await findUserByAuthId(authUserId);
+    const appUser = await ensureAppUser();
     if (!appUser) {
       return NextResponse.json({ message: "User not found" }, { status: 404 });
     }
