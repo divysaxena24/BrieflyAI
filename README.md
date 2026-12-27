@@ -56,10 +56,10 @@ Knowledge workers constantly switch between email, calendars, cloud drives, code
 
 | View | Preview |
 | --- | --- |
-| Landing / Overview | <img width="720" alt="BrieflyAI screenshot 1" src="https://github.com/user-attachments/assets/7e6a70de-4004-437f-9348-effdd63c5aee" /> |
-| Dashboard | <img width="720" alt="BrieflyAI screenshot 2" src="https://github.com/user-attachments/assets/57ef178f-5bdd-4973-85db-6897b6d98e03" /> |
-| Integrations | <img width="720" alt="BrieflyAI screenshot 3" src="https://github.com/user-attachments/assets/9384eb00-68f6-496b-b2d1-0a749d58a8e8" /> |
-| AI Assistant | <img width="720" alt="BrieflyAI screenshot 4" src="https://github.com/user-attachments/assets/17429bb5-c609-42ff-a611-f914be4be91b" /> |
+| Dashboard | <img width="720" alt="BrieflyAI screenshot 1" src="https://github.com/user-attachments/assets/7e6a70de-4004-437f-9348-effdd63c5aee" /> |
+| Integrations | <img width="720" alt="BrieflyAI screenshot 2" src="https://github.com/user-attachments/assets/57ef178f-5bdd-4973-85db-6897b6d98e03" /> |
+| AI Assistant | <img width="720" alt="BrieflyAI screenshot 3" src="https://github.com/user-attachments/assets/9384eb00-68f6-496b-b2d1-0a749d58a8e8" /> |
+| G-mail - Integration | <img width="720" alt="BrieflyAI screenshot 4" src="https://github.com/user-attachments/assets/17429bb5-c609-42ff-a611-f914be4be91b" /> |
 
 > To add local screenshots (for example, updated RAG table output or Clerk sign-in screens), place PNG/JPG files inside `docs/screenshots/` and replace or append Markdown links above.
 
