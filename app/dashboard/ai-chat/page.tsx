@@ -102,6 +102,7 @@ export default function AiChatPage() {
   const [ragPlatformCounts, setRagPlatformCounts] = useState<Record<string, { count: number; lastSyncedAt: string | null }>>({});
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [retryAfterSec, setRetryAfterSec] = useState<number>(0);
   const [showLatest, setShowLatest] = useState(false);
   const [loadingStage, setLoadingStage] = useState(0);
 
@@ -113,6 +114,15 @@ export default function AiChatPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, isLoading]);
+
+  // Countdown timer when rate-limited (prevents unnecessary repeated requests).
+  useEffect(() => {
+    if (retryAfterSec <= 0) return;
+    const id = setInterval(() => {
+      setRetryAfterSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [retryAfterSec]);
 
   // Cycle the loading status text while a request runs.
   useEffect(() => {
@@ -197,6 +207,14 @@ export default function AiChatPage() {
             };
           };
         } | null;
+        if (res.status === 429) {
+          const retryHeader = Number(res.headers.get("Retry-After") ?? "0");
+          const waitSec = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60;
+          setRetryAfterSec((prev) => Math.max(prev, waitSec));
+          setSyncMessage(`Rate limit reached. Retry in ${waitSec}s.`);
+          setTimeout(() => setSyncMessage(null), 4000);
+          return;
+        }
         if (res.ok && payload?.success && payload.data) {
           setRagDocCount(payload.data.stats.totalDocuments);
           setRagPlatformCounts(payload.data.stats.platforms);
@@ -232,7 +250,7 @@ export default function AiChatPage() {
 
   const send = async (text?: string) => {
     const query = (text ?? input).trim();
-    if (!query || isLoading) return;
+    if (!query || isLoading || retryAfterSec > 0) return;
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
     setMessages((prev) => [...prev, { role: "user", content: query, createdAt: new Date().toISOString() }]);
@@ -264,8 +282,14 @@ export default function AiChatPage() {
       };
 
       if (!res.ok || !payload.success || !payload.data) {
-        const detail = payload.errors?.[0]?.message ?? payload.message ?? "Something went wrong.";
+        let detail = payload.errors?.[0]?.message ?? payload.message ?? "Something went wrong.";
         const code = payload.errors?.[0]?.code;
+        if (res.status === 429) {
+          const retryHeader = Number(res.headers.get("Retry-After") ?? "0");
+          const waitSec = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60;
+          setRetryAfterSec((prev) => Math.max(prev, waitSec));
+          detail = `Rate limit reached. Please wait ${waitSec}s before sending another message.`;
+        }
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: "", createdAt: new Date().toISOString(), error: detail, errorCode: code },
@@ -452,11 +476,20 @@ export default function AiChatPage() {
         </div>
 
         {/* ── Chat composer (anchored at bottom) ── */}
+        {retryAfterSec > 0 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-auto mt-2 w-full max-w-3xl rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-center text-xs font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            Rate limit reached. You can send another message in {retryAfterSec}s.
+          </div>
+        )}
         <ChatInput
           value={input}
           onChange={setInput}
           onSubmit={() => void send()}
-          disabled={isLoading}
+          disabled={isLoading || retryAfterSec > 0}
           selectedPlatform={selectedPlatform}
           onSelectPlatform={setSelectedPlatform}
           ragPlatformCounts={ragPlatformCounts}
