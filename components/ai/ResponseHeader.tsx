@@ -45,21 +45,24 @@ export function ResponseHeader({ title, integration, tool, onRegenerate, copyTex
           <h2 className="truncate text-base font-black tracking-tight text-zinc-900 dark:text-white sm:text-lg">
             {title}
           </h2>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            {integration && (
-              <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${meta?.chipBg} ${meta?.chipColor}`}
-              >
-                {integrationLabel(integration)}
-              </span>
-            )}
-            {tool && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700 dark:bg-brand-950/50 dark:text-brand-300">
-                <AiSparklesIcon size={10} className="h-2.5 w-2.5" />
-                {toolLabel(tool)}
-              </span>
-            )}
-          </div>
+          {((integration && !tool?.startsWith("rag.")) ||
+            (tool && toolLabel(tool).toLowerCase() !== title.trim().toLowerCase())) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {integration && !tool?.startsWith("rag.") && (
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${meta?.chipBg} ${meta?.chipColor}`}
+                >
+                  {integrationLabel(integration)}
+                </span>
+              )}
+              {tool && toolLabel(tool).toLowerCase() !== title.trim().toLowerCase() && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700 dark:bg-brand-950/50 dark:text-brand-300">
+                  <AiSparklesIcon size={10} className="h-2.5 w-2.5" />
+                  {toolLabel(tool)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
