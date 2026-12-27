@@ -17,15 +17,10 @@ import type { AISource, IntegrationName } from "@/components/ai";
 import {
   AiSparklesIcon,
   ArrowUpIcon,
-  BookmarkIcon,
   CheckCircleIcon,
   ChevronDownIcon,
   CopyIcon,
-  DownloadIcon,
   ExternalLinkIcon,
-  FileDownIcon,
-  MicIcon,
-  PaperclipIcon,
   RefreshCwIcon,
   ShareIcon,
 } from "@/components/dashboard/icons";
@@ -80,9 +75,6 @@ const LOADING_STAGES = [
   "Reading your latest updates…",
   "Generating summary…",
 ];
-
-/** localStorage key for user-saved summaries (client-side only). */
-const SAVED_SUMMARIES_KEY = "brieflyai.savedSummaries";
 
 function formatTime(iso: string): string {
   const d = new Date(iso);
@@ -186,7 +178,7 @@ export default function AiChatPage() {
   const syncRagData = useCallback(
     async (target?: IntegrationName | null) => {
       if (isSyncing) return;
-      const platform = target === undefined ? selectedPlatform ?? "all" : target ?? "all";
+      const platform = target ?? "all";
       setIsSyncing(true);
       setSyncMessage(null);
       try {
@@ -228,7 +220,7 @@ export default function AiChatPage() {
         setIsSyncing(false);
       }
     },
-    [isSyncing, selectedPlatform],
+    [isSyncing],
   );
 
   // Pre-fill the input from ?q=… (e.g. the Features page "Try Now" links).
@@ -285,7 +277,8 @@ export default function AiChatPage() {
       setActiveTool(data.tool);
       void refreshRagStats();
       const responseText =
-        data.response ?? "I retrieved the data but couldn't summarize it right now.";
+        data.response ??
+        (data.aiError ? "" : "I retrieved the data but couldn't summarize it right now.");
       setMessages((prev) => [
         ...prev,
         {
@@ -360,29 +353,21 @@ export default function AiChatPage() {
             )}
             <button
               type="button"
-              onClick={() => void syncRagData()}
+              onClick={() => void syncRagData(null)}
               disabled={isSyncing}
-              title={
-                selectedPlatform
-                  ? `Sync ${INTEGRATIONS[selectedPlatform].label} data into RAG index`
-                  : "Sync all connected platforms into RAG index"
-              }
+              title="Sync all connected platforms into RAG index"
               className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-bold text-zinc-700 shadow-sm transition-colors hover:border-brand-300 hover:text-brand-700 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-brand-700 dark:hover:text-brand-300"
             >
               <RefreshCwIcon size={12} className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`} />
               {isSyncing
                 ? "Syncing…"
                 : ragDocCount !== null
-                  ? `Sync (${ragDocCount} docs)`
-                  : "Sync Data"}
+                  ? `Sync All (${ragDocCount} docs)`
+                  : "Sync All"}
             </button>
             <span className="hidden items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-sm sm:inline-flex dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
               <span className="h-1.5 w-1.5 rounded-full bg-brand-500" />
               {connectedCount} Connected
-            </span>
-            <span className="hidden items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-sm md:inline-flex dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-              <AiSparklesIcon size={12} className="h-3 w-3 text-violet-500" />
-              RAG · Groq
             </span>
           </div>
         </header>
@@ -589,12 +574,6 @@ function ChatBubble({
         {/* Meta row */}
         <div className="flex flex-wrap items-center gap-2 px-1">
           <span className="text-xs font-bold text-zinc-700 dark:text-zinc-200">BrieflyAI</span>
-          {message.tool && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700 dark:bg-brand-950/50 dark:text-brand-300">
-              <AiSparklesIcon size={10} className="h-2.5 w-2.5" />
-              {toolLabel(message.tool)}
-            </span>
-          )}
           {message.createdAt && (
             <time className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
               {formatTime(message.createdAt)}
@@ -634,7 +613,6 @@ function ChatBubble({
             />
             <ResponseActions
               content={message.content}
-              onRegenerate={onRegenerate}
               onOpenSources={onOpenSources}
             />
           </>
@@ -681,15 +659,12 @@ function ActionChip({
 
 function ResponseActions({
   content,
-  onRegenerate,
   onOpenSources,
 }: {
   content: string;
-  onRegenerate?: () => void;
   onOpenSources: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [shared, setShared] = useState(false);
 
   const copy = useCallback(async () => {
@@ -700,32 +675,6 @@ function ResponseActions({
     } catch {
       // Clipboard unavailable — ignore.
     }
-  }, [content]);
-
-  const exportMarkdown = useCallback(() => {
-    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "brieflyai-response.md";
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }, [content]);
-
-  const exportPdf = useCallback(() => {
-    const win = window.open("", "_blank");
-    if (!win) return;
-    win.opener = null;
-    const safe = content
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>BrieflyAI — AI Response</title><style>
-      body{font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:720px;margin:40px auto;padding:0 24px;color:#18181b;line-height:1.6}
-      h1{font-size:20px;border-bottom:2px solid #6366f1;padding-bottom:12px}
-      pre{white-space:pre-wrap;font-family:inherit;font-size:14px}
-      </style></head><body><h1>BrieflyAI — AI Response</h1><pre>${safe}</pre><script>window.onload=function(){window.print()}<\/script></body></html>`);
-    win.document.close();
   }, [content]);
 
   const share = useCallback(async () => {
@@ -745,28 +694,6 @@ function ResponseActions({
     setTimeout(() => setShared(false), 1600);
   }, [content, copy]);
 
-  const saveSummary = useCallback(() => {
-    try {
-      const raw = localStorage.getItem(SAVED_SUMMARIES_KEY);
-      const existing: { content: string; savedAt: string }[] = raw ? (JSON.parse(raw) as { content: string; savedAt: string }[]) : [];
-      if (existing.some((item) => item.content === content)) {
-        setSaved(false);
-        localStorage.setItem(
-          SAVED_SUMMARIES_KEY,
-          JSON.stringify(existing.filter((item) => item.content !== content)),
-        );
-      } else {
-        setSaved(true);
-        localStorage.setItem(
-          SAVED_SUMMARIES_KEY,
-          JSON.stringify([...existing, { content, savedAt: new Date().toISOString() }].slice(-50)),
-        );
-      }
-    } catch {
-      // Storage unavailable — ignore.
-    }
-  }, [content]);
-
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-1">
       <ActionChip
@@ -775,26 +702,6 @@ function ResponseActions({
         active={copied}
         onClick={() => void copy()}
         title="Copy response"
-      />
-      {onRegenerate && (
-        <ActionChip
-          icon={RefreshCwIcon}
-          label="Regenerate"
-          onClick={onRegenerate}
-          title="Regenerate response"
-        />
-      )}
-      <ActionChip
-        icon={DownloadIcon}
-        label="Markdown"
-        onClick={exportMarkdown}
-        title="Export as Markdown"
-      />
-      <ActionChip
-        icon={FileDownIcon}
-        label="PDF"
-        onClick={exportPdf}
-        title="Export as PDF"
       />
       <ActionChip
         icon={shared ? CheckCircleIcon : ShareIcon}
@@ -808,13 +715,6 @@ function ResponseActions({
         label="Sources"
         onClick={onOpenSources}
         title="Open sources"
-      />
-      <ActionChip
-        icon={saved ? CheckCircleIcon : BookmarkIcon}
-        label={saved ? "Saved" : "Save"}
-        active={saved}
-        onClick={saveSummary}
-        title="Save summary"
       />
     </div>
   );
@@ -845,16 +745,6 @@ function ChatInputInner({
   ragPlatformCounts,
   ref,
 }: ChatInputProps) {
-  const [comingSoon, setComingSoon] = useState<string | null>(null);
-  const comingSoonTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(comingSoonTimerRef.current), []);
-
-  const notifyComingSoon = (label: string) => {
-    setComingSoon(label);
-    clearTimeout(comingSoonTimerRef.current);
-    comingSoonTimerRef.current = setTimeout(() => setComingSoon(null), 1800);
-  };
-
   const resize = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
     el.style.height = "auto";
@@ -898,24 +788,6 @@ function ChatInputInner({
 
           <div className="flex shrink-0 items-center gap-1">
             <button
-              type="button"
-              onClick={() => notifyComingSoon("Attachments")}
-              title="Attach files — coming soon"
-              aria-label="Attach files (coming soon)"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800 dark:hover:text-zinc-300"
-            >
-              <PaperclipIcon size={17} className="h-[17px] w-[17px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => notifyComingSoon("Voice input")}
-              title="Voice input — coming soon"
-              aria-label="Voice input (coming soon)"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-800 dark:hover:text-zinc-300"
-            >
-              <MicIcon size={17} className="h-[17px] w-[17px]" />
-            </button>
-            <button
               type="submit"
               disabled={disabled || value.trim().length === 0}
               aria-label="Send message"
@@ -927,8 +799,7 @@ function ChatInputInner({
         </div>
 
         <p className="mt-2.5 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
-          Press <kbd className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] shadow-sm dark:border-zinc-700 dark:bg-zinc-900">/</kbd> to focus · Enter to send ·
-          AI answers come from your real connected data ·{" "}
+          Enter to send ·{" "}
           <Link
             href="/dashboard/integrations"
             className="font-semibold text-brand-600 hover:underline dark:text-brand-400"
@@ -937,21 +808,6 @@ function ChatInputInner({
           </Link>
         </p>
       </form>
-
-      {/* Coming-soon hint */}
-      <AnimatePresence>
-        {comingSoon && (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
-            transition={{ duration: 0.2 }}
-            className="pointer-events-none absolute -top-9 left-1/2 z-20 -translate-x-1/2 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-600 shadow-lg dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-          >
-            {comingSoon} is coming soon
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
