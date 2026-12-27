@@ -9,6 +9,7 @@ import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatu
 import { fetchGoogleUserInfo } from "@/lib/services/google-userinfo";
 import { getGoogleRedirectUri } from "@/lib/services/integrations/googleProvider";
 import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
+import { syncPlatformDocuments } from "@/lib/ai/rag";
 
 export const dynamic = "force-dynamic";
 
@@ -152,6 +153,13 @@ export async function GET(request: Request) {
   }
 
   logger.info("Google OAuth connected", { userId, platform, integrationId: integration.id });
+
+  // Trigger best-effort initial RAG sync for Google platforms without blocking redirect.
+  void Promise.allSettled([
+    syncPlatformDocuments(userId, "gmail"),
+    syncPlatformDocuments(userId, "calendar"),
+    syncPlatformDocuments(userId, "drive"),
+  ]).catch(() => {});
 
   const redirectTarget = getSafeNextPath(parsed.next ?? url.searchParams.get("next"), "/dashboard");
   const redirectUrl = new URL(redirectTarget, request.url);
