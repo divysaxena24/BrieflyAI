@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, logActivity } from "@/lib/db/queries";
 import { fetchGoogleUserInfo } from "@/lib/services/google-userinfo";
 import { getGoogleRedirectUri } from "@/lib/services/integrations/googleProvider";
+import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,6 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
-  const next = url.searchParams.get("next") ?? "/dashboard";
 
   // Retrieve and validate state cookie
   const cookieStore = await cookies();
@@ -153,6 +153,7 @@ export async function GET(request: Request) {
 
   logger.info("Google OAuth connected", { userId, platform, integrationId: integration.id });
 
-  const redirectUrl = new URL(next, request.url);
+  const redirectTarget = getSafeNextPath(parsed.next ?? url.searchParams.get("next"), "/dashboard");
+  const redirectUrl = new URL(redirectTarget, request.url);
   return NextResponse.redirect(redirectUrl);
 }
