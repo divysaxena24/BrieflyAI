@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { scoreDocument, tokenizeQuery, RAG_PLATFORMS } from "@/lib/ai/rag";
+import {
+  formatEventTimeLabel,
+  isRagContextStale,
+  parseCalendarDateWindow,
+  RAG_PLATFORMS,
+  RAG_STALE_AFTER_MS,
+  scoreDocument,
+  tokenizeQuery,
+} from "@/lib/ai/rag";
 
 describe("RAG engine helpers", () => {
   it("lists all 6 supported integration platforms", () => {
@@ -13,14 +21,43 @@ describe("RAG engine helpers", () => {
     ]);
   });
 
-  it("tokenizes queries and strips stop words", () => {
+  it("tokenizes queries and strips stop words including conversational verbs", () => {
     const tokens = tokenizeQuery("What are my recent internship emails from Google?");
     expect(tokens).toContain("internship");
-    expect(tokens).toContain("emails");
     expect(tokens).toContain("google");
     expect(tokens).not.toContain("what");
     expect(tokens).not.toContain("from");
     expect(tokens).not.toContain("recent");
+    expect(tokens).not.toContain("emails");
+
+    expect(tokenizeQuery("Who sent me emails most recently and what were they about?")).toEqual([]);
+  });
+
+  it("parses calendar date-range windows accurately", () => {
+    const now = new Date("2026-12-27T10:00:00Z");
+    expect(parseCalendarDateWindow("What's on my calendar today?", now)?.label).toBe("today");
+    expect(parseCalendarDateWindow("What meetings tomorrow?", now)?.label).toBe("tomorrow");
+    expect(parseCalendarDateWindow("Summarize my schedule for the next 7 days", now)?.label).toBe(
+      "the next 7 days",
+    );
+    expect(parseCalendarDateWindow("Any deadlines in the next 30 days?", now)?.label).toBe(
+      "the next 30 days",
+    );
+    expect(parseCalendarDateWindow("Tell me about my trains", now)).toBeNull();
+  });
+
+  it("formats calendar timestamps into readable labels", () => {
+    const label = formatEventTimeLabel("2026-12-31T05:25:00+05:30");
+    expect(label).toContain("Dec");
+    expect(label).toContain("31");
+    expect(formatEventTimeLabel(null)).toBe("");
+  });
+
+  it("detects stale or missing RAG context accurately", () => {
+    const now = Date.now();
+    expect(isRagContextStale(null, RAG_STALE_AFTER_MS, now)).toBe(true);
+    expect(isRagContextStale(new Date(now - RAG_STALE_AFTER_MS - 1000), RAG_STALE_AFTER_MS, now)).toBe(true);
+    expect(isRagContextStale(new Date(now - 60_000), RAG_STALE_AFTER_MS, now)).toBe(false);
   });
 
   it("scores title and exact-phrase matches above unrelated documents", () => {
