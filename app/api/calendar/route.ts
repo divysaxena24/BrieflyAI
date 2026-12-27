@@ -1,4 +1,6 @@
 import { withHandler } from "@/lib/api/handler";
+import { getAuthUserId } from "@/lib/auth";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { calendarService } from "@/lib/services/calendar";
 import { logger } from "@/lib/logger";
 import { validateSchema } from "@/lib/validators";
@@ -8,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 export const GET = withHandler(async (request: Request) => {
   logger.debug("GET /api/calendar - handler");
+  await enforceRateLimit(request, "calendar", await getAuthUserId());
   const url = new URL(request.url);
   const payload = {
     calendarId: url.searchParams.get("calendarId") ?? undefined,
