@@ -449,12 +449,33 @@ export class TelegramService {
         chats = result.chats;
       }
 
+      const settled = await Promise.allSettled(
+        chats.map((chat) => TelegramService.listMessages(String(chat.id), params.limit)),
+      );
+
       const matches: MessageSummary[] = [];
-      for (const chat of chats) {
-        const { messages } = await TelegramService.listMessages(String(chat.id), params.limit);
-        for (const m of messages) {
-          if (m.text.toLowerCase().includes(q)) matches.push(m);
+      let succeededChats = 0;
+      let firstError: unknown;
+      settled.forEach((outcome, idx) => {
+        if (outcome.status === "fulfilled") {
+          succeededChats++;
+          for (const m of outcome.value.messages) {
+            if (m.text.toLowerCase().includes(q)) matches.push(m);
+          }
+        } else {
+          if (firstError === undefined) firstError = outcome.reason;
+          logger.warn(
+            "TelegramService: chat search skipped",
+            logMeta({
+              chatId: chats[idx]?.id,
+              error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+            }),
+          );
         }
+      });
+
+      if (succeededChats === 0 && chats.length > 0) {
+        throw firstError ?? new AppError("Failed to search Telegram chats", 502, "telegram_error");
       }
 
       logger.info("TelegramService: search completed", logMeta({ matches: matches.length, searchedChats: chats.length }));
