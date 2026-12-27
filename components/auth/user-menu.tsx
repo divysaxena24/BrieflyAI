@@ -2,8 +2,8 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { signOut } from "@/app/actions";
-import { useConfirmAction, isRedirectError } from "@/components/ConfirmationDialog";
+import { useClerk } from "@clerk/nextjs";
+import { useConfirmAction } from "@/components/ConfirmationDialog";
 
 export type UserMenuProps = {
   name: string | null;
@@ -31,6 +31,7 @@ export default function UserMenu({ name, email, avatar }: UserMenuProps) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const confirmAction = useConfirmAction();
+  const { signOut } = useClerk();
 
   const displayName = name ?? email ?? "User";
   const initials = getInitials(name, email);
@@ -127,13 +128,7 @@ export default function UserMenu({ name, email, avatar }: UserMenuProps) {
                     confirmLabel: "Logout",
                     busyLabel: "Logging out…",
                     onConfirm: async () => {
-                      try {
-                        await signOut();
-                      } catch (err) {
-                        // Server actions that call redirect() throw internally;
-                        // navigation still happens. Surface only real failures.
-                        if (!isRedirectError(err)) throw err;
-                      }
+                      await signOut({ redirectUrl: "/" });
                     },
                   })
                 }
