@@ -6,6 +6,8 @@ import { logger } from "@/lib/logger";
 import { db, integrations, oauthTokens } from "@/lib/db";
 import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, createIntegration, updateIntegrationStatus, logActivity } from "@/lib/db/queries";
+import { getGitHubRedirectUri } from "@/lib/services/integrations/githubProvider";
+import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
 
 export const dynamic = "force-dynamic";
 
@@ -79,7 +81,6 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
-  const next = url.searchParams.get("next") ?? "/dashboard/integrations/github";
 
   // Retrieve and validate state cookie
   const cookieStore = await cookies();
@@ -138,9 +139,9 @@ export async function GET(request: Request) {
     },
     body: new URLSearchParams({
       code,
-      client_id: process.env.GITHUB_CLIENT_ID ?? "",
-      client_secret: process.env.GITHUB_CLIENT_SECRET ?? "",
-      redirect_uri: process.env.GITHUB_REDIRECT_URI ?? "",
+      client_id: process.env.GITHUB_CLIENT_ID?.trim() ?? "",
+      client_secret: process.env.GITHUB_CLIENT_SECRET?.trim() ?? "",
+      redirect_uri: getGitHubRedirectUri(),
     }),
   });
 
@@ -222,6 +223,7 @@ export async function GET(request: Request) {
 
   logger.info("GitHub OAuth connected", { userId, platform, integrationId: integration.id });
 
-  const redirectUrl = new URL(next, request.url);
+  const redirectTarget = getSafeNextPath(parsed.next ?? url.searchParams.get("next"), "/dashboard/integrations/github");
+  const redirectUrl = new URL(redirectTarget, request.url);
   return NextResponse.redirect(redirectUrl);
 }
