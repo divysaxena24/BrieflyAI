@@ -1,4 +1,6 @@
 import { withHandler } from "@/lib/api/handler";
+import { getAuthUserId } from "@/lib/auth";
+import { enforceRateLimit } from "@/lib/rate-limit";
 import { githubService } from "@/lib/services/github";
 import { logger } from "@/lib/logger";
 import { validateSchema } from "@/lib/validators";
@@ -8,6 +10,7 @@ export const dynamic = "force-dynamic";
 
 export const GET = withHandler(async (request: Request) => {
   logger.debug("GET /api/github - handler");
+  await enforceRateLimit(request, "github", await getAuthUserId());
   const url = new URL(request.url);
   const payload = {
     owner: url.searchParams.get("owner") ?? undefined,
