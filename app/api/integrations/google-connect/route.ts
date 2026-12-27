@@ -4,6 +4,7 @@ import { getAuthUserId } from "@/lib/auth";
 import { registry } from "@/lib/services/integrations/registry";
 import { logger } from "@/lib/logger";
 import { getGoogleRedirectUri } from "@/lib/services/integrations/googleProvider";
+import { getSafeNextPath } from "@/lib/services/integrations/redirectUri";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const platform = url.searchParams.get("platform") ?? "google";
-  const next = url.searchParams.get("next") ?? "/dashboard";
+  const next = getSafeNextPath(url.searchParams.get("next"), "/dashboard");
 
   const provider = registry.getProvider("google");
   const res = await provider.connect({ userId, platform });
