@@ -18,8 +18,27 @@ import type {
 const HEADING_RE = /^(#{1,6})\s+(.+)$/;
 const LIST_RE = /^\s*([-*+]|\d+\.)\s+(.+)$/;
 const QUOTE_RE = /^>\s?(.+)$/;
+const HR_RE = /^(-{3,}|\*{3,}|_{3,})$/;
+const TABLE_ROW_RE = /^\|(.+)\|\s*$/;
+const TABLE_SEP_RE = /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
 const INDENTED_RE = /^\s{2,}\S/;
+const CITATION_BRACKET_RE = /\s*【[^】]*】/g;
 const INLINE_TOKEN = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+
+/** Strip model citation artifacts like `【source】` and normalize em dashes to `-`. */
+function stripArtifacts(text: string): string {
+  return text.replace(CITATION_BRACKET_RE, "").replace(/\u2014/g, "-");
+}
+
+/** Split a markdown table row `| a | b |` into trimmed cell strings. */
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim());
+}
 
 /** Parse a line of text into inline rich-text segments. */
 export function parseInline(text: string): InlineSegment[] {
@@ -48,7 +67,7 @@ export function parseInline(text: string): InlineSegment[] {
 
 /** Split raw response text into a flat list of content blocks. */
 export function parseBlocks(text: string): ContentBlock[] {
-  const lines = text.split(/\r?\n/);
+  const lines = stripArtifacts(text).split(/\r?\n/);
   const blocks: ContentBlock[] = [];
   let i = 0;
 
@@ -59,7 +78,7 @@ export function parseBlocks(text: string): ContentBlock[] {
 
   while (i < lines.length) {
     const trimmed = lines[i].trim();
-    if (!trimmed) {
+    if (!trimmed || HR_RE.test(trimmed)) {
       i++;
       continue;
     }
@@ -68,6 +87,25 @@ export function parseBlocks(text: string): ContentBlock[] {
     if (heading) {
       blocks.push({ kind: "heading", level: heading[1].length, text: heading[2].trim() });
       i++;
+      continue;
+    }
+
+    // Markdown pipe table: header row + separator row + 0+ body rows.
+    if (
+      TABLE_ROW_RE.test(trimmed) &&
+      i + 1 < lines.length &&
+      TABLE_SEP_RE.test(lines[i + 1].trim())
+    ) {
+      const headers = splitTableRow(trimmed).map((cell) => parseInline(cell));
+      i += 2; // skip header & separator
+      const rows: InlineSegment[][][] = [];
+      while (i < lines.length) {
+        const rowLine = lines[i].trim();
+        if (!rowLine || !TABLE_ROW_RE.test(rowLine)) break;
+        rows.push(splitTableRow(rowLine).map((cell) => parseInline(cell)));
+        i++;
+      }
+      blocks.push({ kind: "table", headers, rows });
       continue;
     }
 
@@ -104,7 +142,16 @@ export function parseBlocks(text: string): ContentBlock[] {
     i++;
     while (i < lines.length) {
       const t = lines[i].trim();
-      if (!t || HEADING_RE.test(t) || QUOTE_RE.test(t) || LIST_RE.test(t)) break;
+      if (
+        !t ||
+        HR_RE.test(t) ||
+        HEADING_RE.test(t) ||
+        QUOTE_RE.test(t) ||
+        LIST_RE.test(t) ||
+        (TABLE_ROW_RE.test(t) && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1].trim()))
+      ) {
+        break;
+      }
       acc.push(t);
       i++;
     }
