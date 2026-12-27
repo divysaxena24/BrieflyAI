@@ -39,13 +39,36 @@ export type RagPlatformSelection = RagPlatform | "all";
 
 const MAX_CONTENT_LEN = 2000;
 const DEFAULT_RETRIEVE_LIMIT = 14;
+/** Auto-refresh indexed RAG context when older than 5 minutes. */
+export const RAG_STALE_AFTER_MS = 5 * 60 * 1000;
+/** Token budget for Groq RAG responses (accounts for reasoning tokens). */
+const RAG_MAX_TOKENS = 1500;
+/** Deduplicate concurrent syncs per user + platform scope. */
+const inFlightSyncs = new Map<string, Promise<PlatformSyncResult[]>>();
 const STOP_WORDS = new Set([
-  "the", "and", "for", "with", "that", "this", "from", "your", "have", "what",
-  "when", "where", "which", "who", "whom", "whose", "how", "why", "are", "was",
-  "were", "been", "being", "will", "would", "could", "should", "can", "may",
-  "might", "about", "into", "over", "after", "before", "all", "any", "some",
-  "our", "their", "his", "her", "its", "you", "me", "my", "show", "give", "tell",
-  "find", "get", "list", "please", "summarize", "summary", "latest", "recent",
+  // Articles / pronouns / auxiliaries / prepositions
+  "the", "and", "for", "with", "that", "this", "from", "your", "have", "has",
+  "what", "when", "where", "which", "who", "whom", "whose", "how", "why",
+  "are", "was", "were", "been", "being", "will", "would", "could", "should",
+  "can", "may", "might", "about", "into", "over", "after", "before", "all",
+  "any", "some", "our", "their", "his", "her", "its", "you", "me", "my",
+  "they", "them", "those", "these", "does", "did", "doing", "out",
+  "right", "now", "across", "there", "also", "just", "only", "more", "most",
+  // Conversational / request verbs
+  "show", "give", "tell", "find", "get", "list", "please", "summarize",
+  "summary", "briefing", "prepare", "coming", "attending", "reply", "sent",
+  "send", "received", "receive", "modified", "updated", "edited", "stored",
+  "open", "new", "focus", "using", "used", "need", "check", "look",
+  // Temporal / generic scope terms (handled by structured filters / recency)
+  "latest", "recent", "recently", "today", "tomorrow", "yesterday", "week",
+  "month", "days", "day", "next", "upcoming", "future", "past", "schedule",
+  "event", "events", "meeting", "meetings", "deadline", "deadlines",
+  // Platform / entity nouns (already scoped by platform filter)
+  "email", "emails", "mail", "mails", "inbox", "unread", "important",
+  "priority", "urgent", "calendar", "drive", "file", "files", "document",
+  "documents", "github", "repo", "repos", "repository", "repositories",
+  "issue", "issues", "discord", "server", "servers", "telegram", "message",
+  "messages", "chat", "chats",
 ]);
 
 export interface RagDocumentInput {
@@ -119,6 +142,22 @@ async function fetchGmailDocs(): Promise<RagDocumentInput[]> {
   }));
 }
 
+/** Format an ISO/date timestamp compactly for Calendar source titles. */
+export function formatEventTimeLabel(value: string | number | Date | null | undefined): string {
+  const date = toDate(value);
+  if (!date) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
 async function fetchCalendarDocs(): Promise<RagDocumentInput[]> {
   const from = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const to = new Date(Date.now() + 30 * 86_400_000).toISOString();
@@ -128,15 +167,18 @@ async function fetchCalendarDocs(): Promise<RagDocumentInput[]> {
       .map((a) => a.displayName || a.email || "")
       .filter(Boolean)
       .join(", ");
+    const baseTitle = truncate(e.summary || "(Untitled event)", 200);
+    const timeLabel = formatEventTimeLabel(e.start);
+    const title = timeLabel ? truncate(`${baseTitle} · ${timeLabel}`, 240) : baseTitle;
     return {
       platform: "calendar",
       sourceType: "event",
       externalId: `calendar:${e.id}`,
-      title: truncate(e.summary || "(Untitled event)", 240),
+      title,
       content: truncate(
         `Event: ${e.summary ?? "Untitled"}\nStart: ${e.start ?? ""}\nEnd: ${e.end ?? ""}\nLocation: ${e.location ?? ""}\nOrganizer: ${e.organizer?.displayName ?? e.organizer?.email ?? ""}\nAttendees: ${attendees}\nDescription: ${e.description ?? ""}`,
       ),
-      url: null,
+      url: e.htmlLink ?? null,
       metadata: { start: e.start, end: e.end, location: e.location, status: e.status },
       sourceTimestamp: toDate(e.start),
     };
@@ -341,24 +383,64 @@ export async function syncPlatformDocuments(
   }
 }
 
-/** Sync all 6 platforms (or a single selected platform) in parallel. */
+/** Sync all 6 platforms (or a single selected platform) in parallel (deduped). */
 export async function syncAllConnectedPlatforms(
   userId: string,
   selection: RagPlatformSelection = "all",
 ): Promise<PlatformSyncResult[]> {
+  const key = `${userId}:${selection}`;
+  const existing = inFlightSyncs.get(key);
+  if (existing) return existing;
+
   const targets: RagPlatform[] = selection === "all" ? [...RAG_PLATFORMS] : [selection];
-  const settled = await Promise.allSettled(
+  const promise = Promise.allSettled(
     targets.map((platform) => syncPlatformDocuments(userId, platform)),
-  );
-  return settled.map((result, idx) => {
-    if (result.status === "fulfilled") return result.value;
-    return {
-      platform: targets[idx],
-      status: "error",
-      count: 0,
-      error: result.reason instanceof Error ? result.reason.message : String(result.reason),
-    };
-  });
+  )
+    .then((settled) =>
+      settled.map((result, idx) => {
+        if (result.status === "fulfilled") return result.value;
+        return {
+          platform: targets[idx],
+          status: "error" as const,
+          count: 0,
+          error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        };
+      }),
+    )
+    .finally(() => {
+      inFlightSyncs.delete(key);
+    });
+
+  inFlightSyncs.set(key, promise);
+  return promise;
+}
+
+/** Return the most recent `synced_at` timestamp for a user + platform scope. */
+export async function getLastSyncedAt(
+  userId: string,
+  platform: RagPlatformSelection = "all",
+): Promise<Date | null> {
+  const condition =
+    platform !== "all"
+      ? and(eq(ragDocuments.userId, userId), eq(ragDocuments.platform, platform))
+      : eq(ragDocuments.userId, userId);
+
+  const rows = await db
+    .select({ lastSyncedAt: sql<string | null>`max(${ragDocuments.syncedAt})::text` })
+    .from(ragDocuments)
+    .where(condition);
+
+  return toDate(rows[0]?.lastSyncedAt ?? null);
+}
+
+/** True when indexed context is missing or older than `staleAfterMs`. */
+export function isRagContextStale(
+  lastSyncedAt: Date | null,
+  staleAfterMs = RAG_STALE_AFTER_MS,
+  nowMs = Date.now(),
+): boolean {
+  if (!lastSyncedAt) return true;
+  return nowMs - lastSyncedAt.getTime() > staleAfterMs;
 }
 
 /** Per-platform document counts + last synced timestamp for a user. */
@@ -435,7 +517,49 @@ export function scoreDocument(doc: Pick<RagDocumentRow, "title" | "content" | "p
   return score;
 }
 
-/** Retrieve top-K indexed chunks for a user, filtered by platform if selected. */
+/** Helper to read `metadata.labelIds` safely. */
+function getLabelIds(doc: Pick<RagDocumentRow, "metadata">): string[] {
+  const meta = doc.metadata;
+  if (!meta || typeof meta !== "object") return [];
+  const raw = (meta as Record<string, unknown>).labelIds;
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** Detect calendar date-range intent in a natural-language query. */
+export function parseCalendarDateWindow(
+  query: string,
+  now = new Date(),
+): { start: Date; end: Date; label: string } | null {
+  const lower = query.toLowerCase();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const endOfToday = new Date(startOfToday.getTime() + 86_400_000 - 1);
+
+  if (/\btoday\b/.test(lower)) {
+    return { start: startOfToday, end: endOfToday, label: "today" };
+  }
+  if (/\btomorrow\b/.test(lower)) {
+    const start = new Date(startOfToday.getTime() + 86_400_000);
+    const end = new Date(start.getTime() + 86_400_000 - 1);
+    return { start, end, label: "tomorrow" };
+  }
+  if (/\b(this week|next 7 days|next seven days)\b/.test(lower)) {
+    return {
+      start: startOfToday,
+      end: new Date(startOfToday.getTime() + 7 * 86_400_000),
+      label: "the next 7 days",
+    };
+  }
+  if (/\b(next 30 days|this month|next month)\b/.test(lower)) {
+    return {
+      start: startOfToday,
+      end: new Date(startOfToday.getTime() + 30 * 86_400_000),
+      label: "the next 30 days",
+    };
+  }
+  return null;
+}
+
+/** Retrieve top-K indexed chunks for a user, filtered by platform + metadata intent. */
 export async function retrieveRelevantDocuments(args: {
   userId: string;
   query: string;
@@ -449,7 +573,7 @@ export async function retrieveRelevantDocuments(args: {
       ? and(eq(ragDocuments.userId, userId), eq(ragDocuments.platform, platform))
       : eq(ragDocuments.userId, userId);
 
-  const candidates = await db
+  let candidates = await db
     .select()
     .from(ragDocuments)
     .where(condition)
@@ -458,8 +582,71 @@ export async function retrieveRelevantDocuments(args: {
 
   if (candidates.length === 0) return [];
 
+  const lower = query.toLowerCase();
+  const wantsUnread = /\bunread\b/.test(lower);
+  const wantsImportant = /\b(important|priority|urgent|reply)\b/.test(lower);
+
+  // Structured Gmail label pre-filtering
+  if (platform === "gmail" || (platform === "all" && (wantsUnread || wantsImportant))) {
+    if (wantsUnread) {
+      const unread = candidates.filter((d) =>
+        d.platform === "gmail" ? getLabelIds(d).includes("UNREAD") : true,
+      );
+      if (unread.some((d) => d.platform === "gmail")) {
+        candidates = unread;
+      }
+    }
+    if (wantsImportant) {
+      const important = candidates.filter((d) =>
+        d.platform === "gmail" ? getLabelIds(d).includes("IMPORTANT") : true,
+      );
+      if (important.some((d) => d.platform === "gmail")) {
+        candidates = important;
+      }
+    }
+  }
+
+  // Structured Calendar date-range filtering
+  if (platform === "calendar") {
+    const window = parseCalendarDateWindow(query);
+    if (window) {
+      const inWindow = candidates.filter((d) => {
+        if (!d.sourceTimestamp) return false;
+        const ts = new Date(d.sourceTimestamp).getTime();
+        return ts >= window.start.getTime() && ts <= window.end.getTime();
+      });
+      if (inWindow.length > 0) {
+        candidates = inWindow.sort((a, b) => {
+          const ta = a.sourceTimestamp ? new Date(a.sourceTimestamp).getTime() : 0;
+          const tb = b.sourceTimestamp ? new Date(b.sourceTimestamp).getTime() : 0;
+          return ta - tb;
+        });
+        return candidates.slice(0, limit);
+      }
+      // Keep upcoming events sorted ascending so the model can honestly report
+      // "nothing today, next events are on ...".
+      const upcoming = candidates
+        .filter((d) => d.sourceTimestamp && new Date(d.sourceTimestamp).getTime() >= window.start.getTime())
+        .sort((a, b) => new Date(a.sourceTimestamp!).getTime() - new Date(b.sourceTimestamp!).getTime());
+      if (upcoming.length > 0) return upcoming.slice(0, limit);
+    }
+  }
+
   const tokens = tokenizeQuery(query);
   if (tokens.length === 0) {
+    // Broad / recency query (e.g. "most recent emails", "summarize my inbox").
+    if (platform === "gmail" && wantsImportant) {
+      return [...candidates]
+        .sort((a, b) => {
+          const aImp = getLabelIds(a).includes("IMPORTANT") ? 1 : 0;
+          const bImp = getLabelIds(b).includes("IMPORTANT") ? 1 : 0;
+          if (aImp !== bImp) return bImp - aImp;
+          const ta = a.sourceTimestamp ? new Date(a.sourceTimestamp).getTime() : 0;
+          const tb = b.sourceTimestamp ? new Date(b.sourceTimestamp).getTime() : 0;
+          return tb - ta;
+        })
+        .slice(0, limit);
+    }
     return candidates.slice(0, limit);
   }
 
@@ -489,15 +676,18 @@ function buildRagSystemPrompt(platform: RagPlatformSelection): string {
       : platform.toUpperCase();
 
   return [
-    `You are BrieflyAI, a RAG-powered personal productivity assistant.`,
+    `You are BrieflyAI, a professional executive productivity assistant.`,
     `Scope: ${scopeLabel}.`,
     `Answer the user's question using ONLY the retrieved context documents provided below.`,
-    `Rules:`,
-    `- Ground every fact, date, sender, repo, issue, or file name in the retrieved context.`,
-    `- Never invent or fabricate emails, events, files, issues, or messages.`,
-    `- Structure your response cleanly with short headings and bullet points.`,
-    `- Cite relevant source titles or platforms inline when helpful.`,
-    `- If the retrieved context does not contain enough information to answer, state that honestly and suggest clicking "Sync Data" or connecting the relevant platform.`,
+    `Formatting rules:`,
+    `- Ground every fact, date, sender, repo, issue, or file name in the retrieved context. Never fabricate data.`,
+    `- Use clean ## headings followed by concise bullet points (- **Label** — detail), or a clean markdown table when comparing multiple items with 2+ attributes.`,
+    `- Put blank lines before and after headings, lists, and tables.`,
+    `- Do NOT include bracketed citations like 【...】 — clickable source cards are rendered separately below.`,
+    `- Do NOT use emojis or decorative symbols.`,
+    `- Do NOT use horizontal rules (---).`,
+    `- Keep the tone crisp, concise, and professional.`,
+    `- If the retrieved context does not contain enough information, state that clearly in one sentence.`,
   ].join("\n");
 }
 
@@ -538,11 +728,21 @@ export async function answerWithRAG(args: {
     };
   }
 
-  let docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
   let syncResults: PlatformSyncResult[] | undefined;
 
-  // Auto-ingest on first question when the selected scope has no indexed docs yet
-  if (docs.length === 0 && args.autoSyncIfEmpty !== false) {
+  // Keep RAG context fresh: auto-sync when empty OR older than RAG_STALE_AFTER_MS.
+  const lastSyncedAt = await getLastSyncedAt(args.userId, platform);
+  const shouldSync =
+    args.autoSyncIfEmpty !== false && isRagContextStale(lastSyncedAt);
+
+  if (shouldSync) {
+    syncResults = await syncAllConnectedPlatforms(args.userId, platform);
+  }
+
+  let docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
+
+  // Safety fallback if a platform had docs removed during refresh or scope mismatch
+  if (docs.length === 0 && !shouldSync && args.autoSyncIfEmpty !== false) {
     syncResults = await syncAllConnectedPlatforms(args.userId, platform);
     docs = await retrieveRelevantDocuments({ userId: args.userId, query, platform });
   }
@@ -590,7 +790,7 @@ export async function answerWithRAG(args: {
     const completion = await groq.complete({
       messages,
       temperature: 0.2,
-      maxTokens: 750,
+      maxTokens: RAG_MAX_TOKENS,
     });
     responseText = completion.text.trim();
   } catch (err) {
