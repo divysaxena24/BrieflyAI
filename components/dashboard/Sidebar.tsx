@@ -61,30 +61,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const initials = userFullName
     ? userFullName
-        .split(" ")
-        .map((n) => n[0])
-        .join("")
-        .toUpperCase()
-        .slice(0, 2)
+      .split(" ")
+      .map((n) => n[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 2)
     : userEmail
-    ? userEmail[0].toUpperCase()
-    : "U";
+      ? userEmail[0].toUpperCase()
+      : "U";
 
   return (
     <aside
-      className={`flex flex-col border-r border-zinc-200/80 bg-white transition-all duration-300 dark:border-zinc-800/80 dark:bg-zinc-900/90 ${
-        isMobileDrawer
-          ? "w-full h-full"
-          : collapsed
+      className={`flex flex-col border-r border-zinc-200/80 bg-white transition-all duration-300 dark:border-zinc-800/80 dark:bg-zinc-900/90 ${isMobileDrawer
+        ? "w-full h-full"
+        : collapsed
           ? "w-20 h-screen"
           : "w-64 h-screen"
-      }`}
+        }`}
     >
       {/* ── Header: Brand Logo & Title + Collapse Toggle Button ── */}
       <div
-        className={`flex h-16 items-center border-b border-zinc-200/80 px-4 dark:border-zinc-800/80 ${
-          collapsed ? "justify-center" : "justify-between"
-        }`}
+        className={`flex h-16 items-center border-b border-zinc-200/80 px-4 dark:border-zinc-800/80 ${collapsed ? "justify-center" : "justify-between"
+          }`}
       >
         <Link
           href="/"
@@ -150,9 +148,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* ── Bottom Section: User Footer ── */}
       <div className="mt-auto border-t border-zinc-200/80 p-3 dark:border-zinc-800/80">
         <div
-          className={`flex items-center gap-3 rounded-xl p-2 transition-colors ${
-            collapsed ? "justify-center" : "bg-zinc-50 dark:bg-zinc-800/50"
-          }`}
+          className={`flex items-center gap-3 rounded-xl p-2 transition-colors ${collapsed ? "justify-center" : "bg-zinc-50 dark:bg-zinc-800/50"
+            }`}
         >
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-100 text-xs font-bold text-brand-700 dark:bg-brand-900/60 dark:text-brand-300 ring-2 ring-brand-500/20">
             {initials}
@@ -180,12 +177,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   confirmLabel: "Logout",
                   busyLabel: "Logging out…",
                   onConfirm: async () => {
-                    if (onSignOut) {
-                      try {
-                        await clerkSignOut({ redirectUrl: "/" });
-                      } catch (err) {
-                        if (!isRedirectError(err)) throw err;
-                      }
+                    try {
+                      await clerkSignOut({ redirectUrl: "/" });
+                    } catch (err) {
+                      if (!isRedirectError(err)) throw err;
                     }
                   },
                 })
