@@ -51,9 +51,10 @@ export function bootstrapProviders() {
 
   // Register GoogleProvider if configuration present
   try {
-    const Google = require("./googleProvider").GoogleProvider;
-    if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI) {
-      const google = new Google();
+    const { GoogleProvider, getGoogleRedirectUri } = require("./googleProvider");
+    const redirectUri = getGoogleRedirectUri();
+    if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && redirectUri) {
+      const google = new GoogleProvider();
       // Register under both 'google' (primary) and 'gmail' (consumer alias) so existing UI stays functional
       registerProvider("google", google);
       registerProvider("gmail", google);
