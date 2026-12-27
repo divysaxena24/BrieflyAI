@@ -7,6 +7,14 @@ import { eq } from "drizzle-orm";
 import { getUserIntegrationByPlatform, updateIntegrationStatus } from "@/lib/db/queries";
 import type { Provider, ConnectParams, ConnectResult, DisconnectParams, DisconnectResult, StatusResult, RefreshResult } from "./types";
 import discordTokenManager from "./discordTokenManager";
+import { resolveOAuthRedirectUri } from "./redirectUri";
+
+/**
+ * Resolves the canonical Discord OAuth redirect URI.
+ */
+export function getDiscordRedirectUri(): string {
+  return resolveOAuthRedirectUri(process.env.DISCORD_REDIRECT_URI, "/api/integrations/discord-callback");
+}
 
 /**
  * DiscordProvider implements Provider interface for Discord OAuth2.
@@ -20,9 +28,9 @@ export class DiscordProvider implements Provider {
   capabilities = { supportsDisconnect: true, supportsRefresh: true, requiresOAuth: true };
 
   async validateConfiguration(): Promise<boolean> {
-    const clientId = process.env.DISCORD_CLIENT_ID;
-    const clientSecret = process.env.DISCORD_CLIENT_SECRET;
-    const redirectUri = process.env.DISCORD_REDIRECT_URI;
+    const clientId = process.env.DISCORD_CLIENT_ID?.trim();
+    const clientSecret = process.env.DISCORD_CLIENT_SECRET?.trim();
+    const redirectUri = getDiscordRedirectUri();
     if (!clientId || !clientSecret || !redirectUri) {
       logger.warn("DiscordProvider.validateConfiguration: missing env vars");
       return false;
@@ -35,9 +43,8 @@ export class DiscordProvider implements Provider {
       throw new AppError("Discord OAuth configuration is missing", 500, "missing_config");
     }
 
-    const clientId = process.env.DISCORD_CLIENT_ID!;
-    // RAW value — sent to Discord exactly as loaded from the environment.
-    const redirectUri = process.env.DISCORD_REDIRECT_URI!;
+    const clientId = process.env.DISCORD_CLIENT_ID!.trim();
+    const redirectUri = getDiscordRedirectUri();
 
     // Discord OAuth2 scopes:
     // - "identify": read the user's username, avatar, and discriminator
